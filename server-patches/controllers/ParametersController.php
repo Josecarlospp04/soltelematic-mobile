@@ -126,8 +126,8 @@ class ParametersController extends Controller
                     }
 
                     if ($position->speed !== null) {
-                        // El equipo reporta en nudos; la plataforma muestra km/h.
-                        $series['speed'][] = [$ts, round($position->speed * 1.852, 2)];
+                        // La columna speed ya viene en km/h: no convertir (antes se multiplicaba por 1.852 por error, corregido 2026-12-07).
+                        $series['speed'][] = [$ts, round($position->speed, 2)];
                     }
 
                     foreach ($this->parseOther($position->other) as $tag => $value) {

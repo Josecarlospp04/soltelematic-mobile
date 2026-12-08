@@ -176,8 +176,10 @@ Solo en rutas web (`routes/web.php` ~321-327). Toda la lógica vive en `ModalHel
 | `battery` | `<io113>` de `other` — batería interna (%) |
 | `rssi` | `<rssi>` de `other` |
 | `satellites` | `<sat>` de `other` |
-| `speed` | columna `speed` (nudos → km/h ×1.852) |
+| `speed` | columna `speed` (ya en km/h, sin convertir) |
 | `fuel` | `sensors_values`, por el **id** del sensor `fuel_tank` de esa unidad |
+
+**2026-12-07:** corregida la velocidad de las gráficas (se multiplicaba por 1.852 como si viniera en nudos; ya viene en km/h). Afectaba a Android desde v0.5.0.
 
 Una serie sin datos **no se incluye** en la respuesta: la unidad no reporta ese parámetro y la app no dibuja esa gráfica.
 
