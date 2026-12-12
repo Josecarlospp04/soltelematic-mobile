@@ -156,6 +156,8 @@ Solo en rutas web (`routes/web.php` ~321-327). Toda la lógica vive en `ModalHel
 ⚠️ **`Report::download()` no es uniforme:** pdf/xlsx devuelven respuesta de Laravel; **html hace `header()` + `echo` sin `return`** → se captura con `ob_start()/ob_get_clean()`.
 ⚠️ **Cada tipo declara su propio `$formats`** (protected, sin getter → `ReflectionProperty`). **Rutas (43) solo admite `html`**; pedirle PDF revienta wkhtmltopdf con un 500.
 
+**2026-12-12:** corregido el HTML con dos `Content-Disposition`. `Report::download()` ya envía el suyo con `header()` (nombre descriptivo y único, `general_information_report_…html`, como pdf/xlsx) y el parche añadía otro `informe.html`; al responder, PHP solo sustituye el Content-Type, así que salían los dos. iOS (URLSession por HTTP/3 vía Cloudflare) rechaza esa respuesta ("Server protocol violation") y no generaba ningún HTML; Android (OkHttp) la aceptaba quedándose con el último, `informe.html`, y cada HTML pisaba al anterior. Ahora el parche lee el nombre de GPSWOX con `headers_list()`, borra esa cabecera con `header_remove('Content-Disposition')` y envía un único `Content-Disposition` con ese nombre (`informe.html` solo si no hubiera). Respaldo en el servidor: `ReportsController.php.pre-html-disposition.bak`.
+
 ---
 
 ## 8 · Series temporales de parámetros (gráficas)

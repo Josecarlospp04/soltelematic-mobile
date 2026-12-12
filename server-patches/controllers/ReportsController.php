@@ -182,10 +182,20 @@ class ReportsController extends Controller
             ob_start();
             $helper->generate();
             $html = ob_get_clean();
+            // Report::download() ya envió su propio Content-Disposition con header() (nombre descriptivo y
+            // único, como pdf/xlsx). Añadir otro deja la respuesta con dos y los clientes estrictos la rechazan
+            // (HTTP/3 en iOS: "Server protocol violation"). Se conserva ese nombre y se envía una sola vez.
+            $filename = 'informe.html';
+            foreach (headers_list() as $line) {
+                if (preg_match('/^content-disposition:.*filename="?([^";]+)"?/i', $line, $m)) {
+                    $filename = basename(trim($m[1]));
+                }
+            }
+            header_remove('Content-Disposition');
 
             return response($html, 200, [
                 'Content-Type'        => 'text/html; charset=UTF-8',
-                'Content-Disposition' => 'attachment; filename="informe.html"',
+                'Content-Disposition' => 'attachment; filename="' . $filename . '"',
             ]);
         }
 
