@@ -32,6 +32,8 @@ Route::group(['middleware' => [], 'namespace' => 'Api\ClientLite', 'prefix' => '
         Route::get('user/settings', ['uses' => 'SettingsController@view']);
         Route::post('user/settings', ['uses' => 'SettingsController@store']);
         Route::post('user/fcm_token', ['uses' => 'SettingsController@setFcmToken']);
+        // PARCHE SOLTELEMATIC MOBILE 13 -- borrar el token FCM de este telefono.
+        Route::post('user/fcm_token/delete', ['uses' => 'SettingsController@deleteFcmToken']);
 
         Route::get('devices', ['uses' => 'DevicesController@devices']);
         Route::get('devices/groups', ['uses' => 'DevicesController@groups']);

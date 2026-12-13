@@ -1,8 +1,8 @@
 # Parches al servidor GPSWOX — SOLTELEMATIC Mobile
 
-Doce parches obligatorios. Sin ellos la app no funciona correctamente.
+Trece parches obligatorios. Sin ellos la app no funciona correctamente.
 
-**Hay que reaplicarlos después de cada actualización de la plataforma GPSWOX**, porque se sobrescriben. Al desplegar la app para un cliente nuevo (otro servidor), aplicar los doce antes de nada.
+**Hay que reaplicarlos después de cada actualización de la plataforma GPSWOX**, porque se sobrescriben. Al desplegar la app para un cliente nuevo (otro servidor), aplicar los trece antes de nada.
 
 Los archivos de esta carpeta son copias **literales y probadas** de un servidor en producción, no reconstrucciones.
 
@@ -24,6 +24,8 @@ Los archivos de esta carpeta son copias **literales y probadas** de un servidor 
 - [ ] Parche 10 — gestión de alertas (`alerts`)
 - [ ] Parche 11 — `logout` revoca el token en el servidor
 - [ ] Parche 12 — `events` aplica los filtros `date_from` / `date_to`
+- [ ] Parche 13 — token FCM de un solo usuario, ruta de borrado y validación de `project_id`
+- [ ] Configuración de Firebase subida al panel (Admin → configuraciones FCM, **Predeterminada**) **antes** de instalar la app en ningún teléfono
 
 ---
 
@@ -343,6 +345,66 @@ diff app/Http/Controllers/Api/ClientLite/EventsController.php.pre-p12.bak app/Ht
 Se combinan con `page` y con `search`.
 
 ⚠️ Mandar UTC desplazaría el rango por el huso del usuario. La app envía `00:00:00` del primer día y `23:59:59` del último.
+
+---
+
+## 13 · Notificaciones push: token de un solo usuario, borrado y `project_id` validado
+
+**Síntoma sin el parche:**
+
+- Un mismo token FCM podía quedar asociado a **varios usuarios** (`FcmService::setFcmToken` busca el token solo entre los del usuario actual). Si en un teléfono se cambiaba de cuenta sin invalidar el token, la cuenta anterior seguía recibiendo sus alertas en ese teléfono.
+- No había ruta para **borrar** un token: desactivar las alertas o cerrar sesión dependía de que Firebase respondiera `UNREGISTERED` en el siguiente envío.
+- `POST user/fcm_token` aceptaba **cualquier `project_id`**. Para un proyecto sin configuración en `fcm_configurations`, `FcmService` no envía directo a Firebase sino por `fcm.http.bridge_url`: `http://49.12.242.166/api/fire-base`, una IP de GPSWOX **fijada en `config/fcm.php` (no se cambia por `.env`) y por HTTP sin cifrar**, con el token y el texto de la alerta. `FCM_SENDER_ID` no está definido, así que ese camino está activo.
+
+**Archivos:** `app/Http/Controllers/Api/ClientLite/SettingsController.php` y `routes/app.php`. En ambos solo se tocan los bloques marcados `PARCHE SOLTELEMATIC MOBILE 13`.
+
+**Qué hace:**
+
+| Pieza | Cambio |
+|---|---|
+| `setFcmToken()` | `project_id` pasa de `required` a `required\|exists:fcm_configurations,project_id`: sin configuración en el panel el token se rechaza y nunca llega a usar el `bridge_url`. |
+| `setFcmToken()` | Antes de guardar, borra ese mismo token de cualquier otro usuario (`owner_type`/`owner_id` distintos): un teléfono, una cuenta. |
+| `deleteFcmToken()` (nuevo) | Borra el token indicado **solo entre los del usuario actual**. Si no existe responde igual (`{"status":1}`). |
+| `routes/app.php` | `POST user/fcm_token/delete` → `SettingsController@deleteFcmToken`, junto a `user/fcm_token` (grupo `auth:api` + `active_subscription`). |
+
+**Respaldo y despliegue:**
+
+```bash
+cd /var/www/soltelematic
+cp routes/app.php{,.pre-p13.bak}
+cp app/Http/Controllers/Api/ClientLite/SettingsController.php{,.pre-p13.bak}
+# Si el servidor no tiene otros cambios en ellos, copiar los de esta carpeta; si los tiene,
+# añadir a mano solo los bloques marcados "PARCHE SOLTELEMATIC MOBILE 13".
+cp <carpeta-del-parche>/app.php routes/app.php
+cp <carpeta-del-parche>/controllers/SettingsController.php app/Http/Controllers/Api/ClientLite/
+php -l routes/app.php
+php -l app/Http/Controllers/Api/ClientLite/SettingsController.php
+php artisan route:clear
+diff routes/app.php.pre-p13.bak routes/app.php   # solo las 2 líneas de user/fcm_token/delete
+```
+
+Para deshacer: copiar los dos `.pre-p13.bak` encima y repetir `php artisan route:clear`.
+
+**Verificación:** las rutas son `POST`; sin token deben dar **401**, y una ruta inventada **404** (un `GET` daría 405, no sirve):
+
+```bash
+for u in user/fcm_token user/fcm_token/delete user/fcm_token/no-existe; do
+  echo -n "$u -> "
+  curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost/api/app/clientlite/$u
+done
+# esperado: 401, 401, 404
+```
+
+Con la app ya registrando tokens, todas las filas deben llevar el `project_id` de la configuración del panel:
+
+```sql
+select project_id, count(*) from fcm_tokens group by project_id;
+```
+
+⚠️ **No borrar nunca la configuración FCM del panel mientras haya tokens de ese proyecto** (ni cambiar su `project_id`). La validación solo actúa al registrar: los tokens ya guardados de un proyecto sin configuración vuelven a enviarse por el `bridge_url` sin cifrar. Si hay que retirarla, vaciar antes sus tokens (`delete from fcm_tokens where project_id = '...'`).
+⚠️ Si se pierden estos dos archivos en una actualización de GPSWOX, `user/fcm_token/delete` desaparece (la app sigue invalidando el token en el teléfono con `deleteToken()`), pero **vuelve a aceptarse cualquier `project_id`**: reaplicar el parche antes de instalar versiones nuevas de la app.
+⚠️ Con la suscripción vencida (`active_subscription`) las dos rutas no responden: el borrado en el servidor queda pendiente y el teléfono se apoya en `deleteToken()`.
+⚠️ La ruta antigua `fcm_token` del otro grupo de `routes/app.php` (`ApiController@setFcmToken`) **no** lleva esta validación; la app no la usa.
 
 ---
 

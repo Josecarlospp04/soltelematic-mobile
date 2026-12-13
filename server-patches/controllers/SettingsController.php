@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\Response;
 use Illuminate\Support\Facades\Validator;
+use Tobuli\Entities\FcmToken;
 use Tobuli\Entities\Timezone;
 use Tobuli\Exceptions\ValidationException;
 use Tobuli\Services\FcmService;
@@ -61,16 +62,44 @@ class SettingsController extends Controller
 
     public function setFcmToken(Request $request, FcmService $fcmService)
     {
+        // PARCHE SOLTELEMATIC MOBILE 13 -- solo se aceptan proyectos configurados en el panel
+        // (fcm_configurations): sin configuracion, FcmService enviaria por bridge_url (GPSWOX).
         $validator = Validator::make($request->all(), [
             'token' => 'required',
-            'project_id' => 'required',
+            'project_id' => 'required|exists:fcm_configurations,project_id',
         ]);
 
         if ($validator->fails()) {
             throw new ValidationException($validator->errors());
         }
 
+        // PARCHE SOLTELEMATIC MOBILE 13 -- un token pertenece a un solo usuario: se borra de
+        // cualquier otra cuenta que lo tuviera (mismo telefono, otra sesion).
+        FcmToken::where('token', $request->token)
+            ->where(function ($query) {
+                $query->where('owner_type', '!=', $this->user->getMorphClass())
+                    ->orWhere('owner_id', '!=', $this->user->id);
+            })
+            ->delete();
+
         $fcmService->setFcmToken($this->user, $request->token, $request->project_id);
+
+        return response()->json(['status' => 1]);
+    }
+
+    // PARCHE SOLTELEMATIC MOBILE 13 -- borra el token de este telefono (desactivar alertas o
+    // cerrar sesion). Solo toca tokens del propio usuario; si no existe, responde igual.
+    public function deleteFcmToken(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'token' => 'required',
+        ]);
+
+        if ($validator->fails()) {
+            throw new ValidationException($validator->errors());
+        }
+
+        $this->user->fcmTokens()->where('token', $request->token)->delete();
 
         return response()->json(['status' => 1]);
     }
