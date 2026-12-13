@@ -2,6 +2,7 @@ package pe.soltelematic.mobile.ui.assetdetail
 
 import pe.soltelematic.mobile.core.result.ApiError
 import pe.soltelematic.mobile.domain.model.AssetDetail
+import pe.soltelematic.mobile.domain.model.Asset
 import pe.soltelematic.mobile.domain.model.DeviceCommand
 import pe.soltelematic.mobile.domain.model.DeviceService
 import pe.soltelematic.mobile.domain.model.ServiceCreateForm
@@ -31,6 +32,8 @@ data class AssetDetailUiState(
     val isCommandsLoading: Boolean = true,
     val commands: List<DeviceCommand> = emptyList(),
     val sendingCommandType: String? = null,
+    // Dato en vivo de la unidad (ver AssetDetailViewModel): nombre y aviso del apagado de motor.
+    val liveAsset: Asset? = null,
     // Pestaña Servicios (ver ServicesTab) -- reemplaza al JSON crudo de AssetDetail.services
     // (device/{id}, que se deja como está pero ya no se usa para pintar, ver AssetDetailMapper).
     val isServicesLoading: Boolean = true,

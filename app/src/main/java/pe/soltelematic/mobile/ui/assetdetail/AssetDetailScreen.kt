@@ -124,6 +124,7 @@ fun AssetDetailScreen(
                     commands = uiState.commands,
                     isCommandsLoading = uiState.isCommandsLoading,
                     sendingCommandType = uiState.sendingCommandType,
+                    liveAsset = uiState.liveAsset,
                     onSendCommand = viewModel::onSendCommand,
                     shareLinkState = uiState.shareLinkState,
                     onShareDurationSelected = viewModel::onShareDurationSelected,

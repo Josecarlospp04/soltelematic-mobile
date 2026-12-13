@@ -40,8 +40,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.stringResource
+import androidx.compose.material3.Button
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import pe.soltelematic.mobile.R
 import pe.soltelematic.mobile.domain.model.DeviceCommand
+import pe.soltelematic.mobile.domain.model.summary
+import pe.soltelematic.mobile.domain.model.engineCutWarning
+import pe.soltelematic.mobile.domain.model.cutsEngine
+import pe.soltelematic.mobile.domain.model.EngineCutWarning
+import pe.soltelematic.mobile.domain.model.EngineCutRequest
+import pe.soltelematic.mobile.domain.model.Asset
 import pe.soltelematic.mobile.ui.theme.LocalSoltelematicColors
 import pe.soltelematic.mobile.ui.theme.SoltelematicIconSpec
 import pe.soltelematic.mobile.ui.theme.SoltelematicMinTouchTarget
@@ -74,6 +84,7 @@ fun DetailActionsFooter(
     commands: List<DeviceCommand>,
     isCommandsLoading: Boolean,
     sendingCommandType: String?,
+    liveAsset: Asset?,
     onSendCommand: (type: String, attributes: Map<String, String>) -> Unit,
     shareLinkState: ShareLinkState,
     onShareDurationSelected: (ShareDurationOption) -> Unit,
@@ -114,6 +125,7 @@ fun DetailActionsFooter(
             commands = commands,
             isLoading = isCommandsLoading,
             sendingCommandType = sendingCommandType,
+            liveAsset = liveAsset,
             onSendCommand = onSendCommand
         )
     }
@@ -138,6 +150,9 @@ fun DetailActionsFooter(
  *   (o de advertencia si isRawCommand, ver RawCommandWarningDialog) y se envía.
  * - si no, abre CommandFormSheet; su botón "Enviar" es la confirmación para comandos guardados o
  *   de protocolo, y para isRawCommand pasa antes por la misma advertencia de arriba.
+ * - un apagado de motor (DeviceCommand.cutsEngine, sobre lo que de verdad se va a enviar), venga
+ *   directo o del formulario, pasa en cambio por EngineCutDialog: dos confirmaciones seguidas y el
+ *   aviso de movimiento/sin reporte, sin impedir nunca el envío (port de iOS, EngineCutSheet).
  *
  * Colapsable, y SIEMPRE arranca colapsada (remember, no rememberSaveable -- ver
  * CollapsibleCommandsHeader): antes la lista completa quedaba expandida por defecto y empujaba el
@@ -150,9 +165,11 @@ private fun CommandsSection(
     commands: List<DeviceCommand>,
     isLoading: Boolean,
     sendingCommandType: String?,
+    liveAsset: Asset?,
     onSendCommand: (type: String, attributes: Map<String, String>) -> Unit
 ) {
     var pendingCommand by remember { mutableStateOf<DeviceCommand?>(null) }
+    var engineCut by remember { mutableStateOf<EngineCutRequest?>(null) }
     var formCommand by remember { mutableStateOf<DeviceCommand?>(null) }
     var rawConfirm by remember { mutableStateOf<Pair<DeviceCommand, Map<String, String>>?>(null) }
     val isSendingAny = sendingCommandType != null
@@ -164,7 +181,11 @@ private fun CommandsSection(
             sendingCommandType = sendingCommandType,
             isSendingAny = isSendingAny,
             onCommandClick = { command ->
-                if (command.canSendDirectly) pendingCommand = command else formCommand = command
+                when {
+                    !command.canSendDirectly -> formCommand = command
+                    command.cutsEngine(command.directValues()) -> engineCut = EngineCutRequest(command, command.directValues())
+                    else -> pendingCommand = command
+                }
             }
         )
         // commands.isEmpty() && !isLoading: nada que dibujar, ver doc comment arriba.
@@ -173,7 +194,7 @@ private fun CommandsSection(
     pendingCommand?.let { command ->
         val isSending = sendingCommandType == command.type
         DismissCommandDialogWhenDone(type = command.type, sendingCommandType = sendingCommandType) { pendingCommand = null }
-        val directAttributes = remember(command) { command.attributes.associate { it.name to it.defaultValue.orEmpty() } }
+        val directAttributes = remember(command) { command.directValues() }
         if (command.isRawCommand) {
             RawCommandWarningDialog(
                 title = command.title,
@@ -199,13 +220,32 @@ private fun CommandsSection(
             isSending = isSending,
             onDismiss = { formCommand = null },
             onSubmit = { values ->
-                if (command.isRawCommand) {
+                if (command.cutsEngine(values)) {
+                    // Lo escrito en el formulario puede ser un corte (p. ej. "setdigout 1" en texto
+                    // libre): va a la doble confirmación, también si es un comando personalizado.
+                    formCommand = null
+                    engineCut = EngineCutRequest(command, values)
+                } else if (command.isRawCommand) {
                     formCommand = null
                     rawConfirm = command to values
                 } else {
                     onSendCommand(command.type, values)
                 }
             }
+        )
+    }
+
+    engineCut?.let { request ->
+        val isSending = sendingCommandType == request.command.type
+        DismissCommandDialogWhenDone(type = request.command.type, sendingCommandType = sendingCommandType) { engineCut = null }
+        EngineCutDialog(
+            request = request,
+            unitName = liveAsset?.name ?: stringResource(R.string.asset_unnamed),
+            warning = engineCutWarning(liveAsset),
+            isSending = isSending,
+            onAccept = { engineCut = request.accept() },
+            onConfirm = { request.valuesToSend()?.let { values -> onSendCommand(request.command.type, values) } },
+            onDismiss = { engineCut = null }
         )
     }
 
@@ -410,3 +450,115 @@ private fun RawCommandWarningDialog(title: String, isSending: Boolean, onConfirm
         }
     )
 }
+
+/** Valores con los que se envía un comando sin formulario (DeviceCommand.canSendDirectly). */
+private fun DeviceCommand.directValues(): Map<String, String> = attributes.associate { it.name to it.defaultValue.orEmpty() }
+
+/**
+ * Doble confirmación del apagado de motor (port de iOS, EngineCutSheet). El nombre de la unidad se ve
+ * en los dos pasos, y el aviso (en rojo) se actualiza si la unidad arranca o se detiene con el diálogo
+ * abierto (liveAsset viene del sondeo de 7 s). El aviso SOLO informa: el botón de enviar nunca se
+ * deshabilita por él (en caso de robo hay que poder cortar el motor aunque la unidad se mueva).
+ *
+ * Al pasar al segundo paso, "Cancelar" queda donde estaba "Continuar" (a la derecha): un doble toque
+ * no envía. Por eso en el segundo paso el slot confirmButton de AlertDialog lleva Cancelar.
+ */
+@Composable
+private fun EngineCutDialog(
+    request: EngineCutRequest,
+    unitName: String,
+    warning: EngineCutWarning?,
+    isSending: Boolean,
+    onAccept: () -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isSecondStep = request.accepted
+    val cancelButton: @Composable () -> Unit = {
+        TextButton(onClick = onDismiss, enabled = !isSending) { Text(stringResource(R.string.asset_detail_command_cancel)) }
+    }
+    AlertDialog(
+        onDismissRequest = { if (!isSending) onDismiss() },
+        icon = { Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+        title = {
+            Text(
+                if (isSecondStep) stringResource(R.string.engine_cut_second_title)
+                else stringResource(R.string.engine_cut_first_title, unitName)
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(SoltelematicSpacing.md)) {
+                Text(
+                    if (isSecondStep) stringResource(R.string.engine_cut_second_message, unitName)
+                    else stringResource(R.string.engine_cut_first_message, request.command.summary(request.values))
+                )
+                warning?.let { EngineCutWarningBanner(it) }
+            }
+        },
+        confirmButton = {
+            if (isSecondStep) {
+                cancelButton()
+            } else {
+                TextButton(onClick = onAccept) { Text(stringResource(R.string.engine_cut_continue)) }
+            }
+        },
+        dismissButton = {
+            if (isSecondStep) {
+                Button(
+                    onClick = onConfirm,
+                    enabled = !isSending,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    if (isSending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(SoltelematicIconSpec.small),
+                            strokeWidth = SoltelematicIconSpec.strokeWidth,
+                            color = MaterialTheme.colorScheme.onError
+                        )
+                    } else {
+                        Text(stringResource(R.string.engine_cut_confirm))
+                    }
+                }
+            } else {
+                cancelButton()
+            }
+        }
+    )
+}
+
+/**
+ * Aviso en rojo sobre el fondo de error del tema. El rojo del tema sobre ese fondo da 3,9:1 en claro
+ * y 4,1:1 en oscuro: se oscurece/aclara un 10 % para pasar de 4,5:1 (4,67 y 4,63), como hace iOS con
+ * su rojo de aviso.
+ */
+@Composable
+private fun EngineCutWarningBanner(warning: EngineCutWarning) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    val textColor = lerp(colors.error, if (isDark) Color.White else Color.Black, 0.10f)
+    val text = when (warning) {
+        EngineCutWarning.Offline -> stringResource(R.string.engine_cut_offline_warning)
+        is EngineCutWarning.Moving -> warning.speed
+            ?.let { stringResource(R.string.engine_cut_moving_warning, it) }
+            ?: stringResource(R.string.engine_cut_moving_warning_no_speed)
+    }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(SoltelematicSpacing.sm),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.errorContainer, SoltelematicShapes.extraSmall)
+            .padding(SoltelematicSpacing.md)
+    ) {
+        Icon(
+            Icons.Filled.WarningAmber,
+            contentDescription = null,
+            tint = textColor,
+            modifier = Modifier.size(SoltelematicIconSpec.small)
+        )
+        Text(text = text, style = MaterialTheme.typography.bodyMedium, color = textColor)
+    }
+}
+

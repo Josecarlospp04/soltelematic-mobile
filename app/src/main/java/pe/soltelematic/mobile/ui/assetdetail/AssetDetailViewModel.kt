@@ -17,6 +17,7 @@ import pe.soltelematic.mobile.domain.model.GeoPoint
 import pe.soltelematic.mobile.domain.model.SendCommandOutcome
 import pe.soltelematic.mobile.domain.model.ServiceCreateRequest
 import pe.soltelematic.mobile.domain.model.ServiceExpirationBy
+import pe.soltelematic.mobile.domain.repository.AssetRepository
 import pe.soltelematic.mobile.domain.repository.AssetDetailRepository
 import pe.soltelematic.mobile.domain.repository.SharingRepository
 import java.time.LocalDate
@@ -35,7 +36,8 @@ class AssetDetailViewModel(
     private val assetId: Int,
     private val assetDetailRepository: AssetDetailRepository,
     private val sharingRepository: SharingRepository,
-    private val userPreferences: UserPreferencesDataStore
+    private val userPreferences: UserPreferencesDataStore,
+    private val assetRepository: AssetRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AssetDetailUiState())
@@ -51,6 +53,13 @@ class AssetDetailViewModel(
         loadTodayStats()
         loadCommands()
         loadServices()
+        // Dato en vivo de la unidad (Room, alimentado por el sondeo de 7 s): nombre y aviso del
+        // apagado de motor. La ficha (getDetail) es una foto del momento en que se abrió.
+        viewModelScope.launch {
+            assetRepository.observeAssets().collect { assets ->
+                _uiState.update { it.copy(liveAsset = assets.firstOrNull { asset -> asset.id == assetId }) }
+            }
+        }
         viewModelScope.launch {
             userPreferences.volumeUnit.collect { unit ->
                 _uiState.update { it.copy(volumeUnit = unit) }

@@ -137,6 +137,16 @@
     <string name="asset_detail_command_pick_datetime">Elegir fecha y hora</string>
     <string name="asset_detail_command_max_value_format">Máximo %1$d</string>
     <string name="asset_detail_command_network_error">No se pudo enviar el comando. Intenta de nuevo.</string>
+    <!-- Apagado de motor: doble confirmación (mismas claves y textos que iOS) -->
+    <string name="engine_cut_first_title">¿Apagar el motor de %1$s?</string>
+    <string name="engine_cut_first_message">Se enviará: %1$s</string>
+    <string name="engine_cut_second_title">Confirma el apagado del motor</string>
+    <string name="engine_cut_second_message">La orden se enviará ahora mismo a %1$s.</string>
+    <string name="engine_cut_continue">Continuar</string>
+    <string name="engine_cut_confirm">Sí, apagar motor</string>
+    <string name="engine_cut_moving_warning">La unidad está en movimiento (%1$s). Cortar el motor en marcha puede causar un accidente. Úsalo solo en caso de robo o emergencia.</string>
+    <string name="engine_cut_moving_warning_no_speed">La unidad está en movimiento. Cortar el motor en marcha puede causar un accidente. Úsalo solo en caso de robo o emergencia.</string>
+    <string name="engine_cut_offline_warning">La unidad no está reportando: no se sabe si está en movimiento.</string>
     <string name="asset_detail_last_report">Último reporte %1$s</string>
     <string name="asset_detail_location_title">Ubicación</string>
     <string name="asset_detail_view_on_map">Ver en mapa</string>
