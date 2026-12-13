@@ -38,7 +38,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -61,7 +65,6 @@ import java.util.Locale
 import kotlin.math.roundToLong
 
 private val ERROR_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
-private val INSPECT_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
 private val EmptyStateIconSize = 40.dp
 private val ChartIconSize = 20.dp
 
@@ -138,27 +141,31 @@ private fun ParameterChartsContent(series: List<ParameterSeries>) {
     val gestureState = remember(renderableSeries) { ParameterChartsGestureState(renderableSeries) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Alternativa al doble-tap sobre cualquier gráfica (ver ParameterChartGestures) -- visible
-        // solo con zoom aplicado (spec item 5).
-        if (gestureState.isZoomed) {
-            Row(
-                horizontalArrangement = Arrangement.End,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = SoltelematicSpacing.lg, vertical = SoltelematicSpacing.sm)
-            ) {
-                OutlinedButton(onClick = gestureState::resetZoom, shape = SoltelematicShapes.small) {
-                    Text(stringResource(R.string.parameter_charts_reset_zoom), style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
         LazyColumn(
             contentPadding = PaddingValues(SoltelematicSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(SoltelematicSpacing.md),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
         ) {
             items(renderableSeries) { parameterSeries ->
                 ParameterChartCard(series = parameterSeries, gestureState = gestureState)
+            }
+        }
+        // Alternativa al doble-tap sobre cualquier gráfica (ver ParameterChartGestures) -- visible
+        // solo con zoom aplicado. Abajo y no arriba, como iOS: al aparecer (en pleno pellizco) o
+        // desaparecer solo cambia el final de la lista, nunca mueve las gráficas bajo los dedos.
+        if (gestureState.isZoomed) {
+            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = gestureState::resetZoom,
+                    shape = SoltelematicShapes.small,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = SoltelematicSpacing.lg, vertical = SoltelematicSpacing.sm)
+                ) {
+                    Text(stringResource(R.string.parameter_charts_reset_zoom), style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }
@@ -175,6 +182,9 @@ private fun ParameterChartCard(series: ParameterSeries, gestureState: ParameterC
     // nunca en cada evento de puntero crudo.
     val visiblePoints = remember(series.points, visibleFrom, visibleTo) {
         series.points.visibleSlice(visibleFrom, visibleTo)
+    }
+    val drawnPoints = remember(series.points, visibleFrom, visibleTo) {
+        series.points.drawnSlice(visibleFrom, visibleTo)
     }
     // Umbral de "sin punto cerca" para la inspección: 2x el intervalo real promedio de ESTA serie
     // -- cada serie puede tener su propia densidad de muestreo, así que el umbral es propio, no uno
@@ -236,17 +246,24 @@ private fun ParameterChartCard(series: ParameterSeries, gestureState: ParameterC
                 )
                 // Se AÑADE a la fila de siempre, no la reemplaza (spec item 2) -- destacado con
                 // color primary/tipografía más grande para que salte a la vista mientras se arrastra.
-                if (inspectTime != null) {
-                    ParameterStat(
-                        label = INSPECT_TIME_FORMAT.format(Instant.ofEpochSecond(inspectTime)),
-                        value = inspectedPoint?.value.toDisplayText(series.displayUnit),
-                        emphasized = true
-                    )
-                }
+                // Siempre ocupa su sitio, invisible sin inspección (como iOS): su tipografía es más
+                // alta que la de los otros datos, y si apareciera recién al inspeccionar la fila
+                // crecería y la gráfica bajaría bajo el dedo.
+                val inspecting = inspectTime != null
+                ParameterStat(
+                    // Con el día si los datos abarcan varios días (como iOS).
+                    label = inspectTime?.let { inspectTimeText(it, gestureState.fullFrom, gestureState.fullTo) } ?: " ",
+                    value = inspectedPoint?.value.toDisplayText(series.displayUnit),
+                    emphasized = true,
+                    modifier = Modifier
+                        .alpha(if (inspecting) 1f else 0f)
+                        .then(if (inspecting) Modifier else Modifier.clearAndSetSemantics {})
+                )
             }
 
             ParameterLineChart(
                 points = visiblePoints,
+                drawnPoints = drawnPoints,
                 visibleFrom = visibleFrom,
                 visibleTo = visibleTo,
                 inspectTime = inspectTime,
@@ -259,16 +276,34 @@ private fun ParameterChartCard(series: ParameterSeries, gestureState: ParameterC
 }
 
 @Composable
-private fun ParameterStat(label: String, value: String, emphasized: Boolean = false) {
-    Column {
+private fun ParameterStat(label: String, value: String, emphasized: Boolean = false, modifier: Modifier = Modifier) {
+    val valueStyle = if (emphasized) SoltelematicMetricTypography.medium else SoltelematicMetricTypography.small
+    val labelStyle = MaterialTheme.typography.labelLarge
+    // Una sola línea, reduciendo la letra hasta el 70 % si no cabe (como iOS: lineLimit(1) +
+    // minimumScaleFactor(0.7)): la hora con día ("4 dic, 08:10:05") no se parte en dos ni hace
+    // crecer la fila bajo el dedo.
+    Column(modifier = modifier) {
         Text(
             text = value,
-            style = if (emphasized) SoltelematicMetricTypography.medium else SoltelematicMetricTypography.small,
-            color = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            style = valueStyle,
+            color = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            autoSize = valueStyle.singleLineAutoSize()
         )
-        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = label,
+            style = labelStyle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            autoSize = labelStyle.singleLineAutoSize()
+        )
     }
 }
+
+private fun TextStyle.singleLineAutoSize(): TextAutoSize =
+    TextAutoSize.StepBased(minFontSize = fontSize * MIN_STAT_FONT_SCALE, maxFontSize = fontSize)
+
+private const val MIN_STAT_FONT_SCALE = 0.7f
 
 /** Anatomía única de estado vacío/error -- mismo criterio que HistoryScreen (ver ese archivo). */
 @Composable

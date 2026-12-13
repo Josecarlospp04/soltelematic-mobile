@@ -1,6 +1,10 @@
 package pe.soltelematic.mobile.ui.parameters
 
 import pe.soltelematic.mobile.domain.model.ParameterPoint
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -51,4 +55,32 @@ fun List<ParameterPoint>.nearestOrNull(epochSecond: Long, maxDistanceSeconds: Lo
 fun List<ParameterPoint>.averageIntervalSeconds(): Double {
     if (size < 2) return 0.0
     return (last().timestamp.epochSecond - first().timestamp.epochSecond) / (size - 1).toDouble()
+}
+
+/**
+ * Lo que se dibuja: lo visible más el punto vecino de cada lado, para que al acercar la línea llegue
+ * hasta los bordes de la gráfica en vez de cortarse en el primer y último punto visibles (como iOS).
+ * La gráfica recorta lo que sobresale; mín/máx siguen saliendo solo de lo visible (visibleSlice).
+ */
+fun List<ParameterPoint>.drawnSlice(fromEpoch: Long, toEpoch: Long): List<ParameterPoint> {
+    if (isEmpty()) return emptyList()
+    val start = (indexOfFirstAtOrAfter(fromEpoch) - 1).coerceAtLeast(0)
+    val endInclusive = (indexOfLastAtOrBefore(toEpoch) + 1).coerceAtMost(lastIndex)
+    if (start > endInclusive) return emptyList()
+    return subList(start, endInclusive + 1)
+}
+
+private val PERU = Locale.forLanguageTag("es-PE")
+private val INSPECT_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", PERU)
+private val INSPECT_DAY_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM, HH:mm:ss", PERU)
+
+/**
+ * Hora inspeccionada: "08:10:05", o "3 dic, 08:10:05" si los datos ([fullFrom]..[fullTo]) abarcan
+ * más de un día del teléfono, como iOS (ParameterText.time). Sin el punto de "dic.".
+ */
+fun inspectTimeText(epochSecond: Long, fullFrom: Long, fullTo: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    val firstDay = Instant.ofEpochSecond(fullFrom).atZone(zone).toLocalDate()
+    val lastDay = Instant.ofEpochSecond(fullTo).atZone(zone).toLocalDate()
+    val format = if (firstDay == lastDay) INSPECT_TIME_FORMAT else INSPECT_DAY_TIME_FORMAT
+    return format.format(Instant.ofEpochSecond(epochSecond).atZone(zone)).replace(".", "")
 }

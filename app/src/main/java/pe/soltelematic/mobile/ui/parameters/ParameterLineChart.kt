@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,6 +64,8 @@ private const val X_AXIS_TICK_COUNT = 4
 @Composable
 fun ParameterLineChart(
     points: List<ParameterPoint>,
+    // points más el vecino de cada lado (ver drawnSlice): la línea llega al borde al acercar.
+    drawnPoints: List<ParameterPoint>,
     visibleFrom: Long,
     visibleTo: Long,
     inspectTime: Long?,
@@ -91,7 +94,9 @@ fun ParameterLineChart(
 
         fun xFor(epochSecond: Long): Float = (epochSecond - visibleFrom).toFloat() / visibleSpan * size.width
 
-        if (points.size >= 2) {
+        // Con al menos un punto visible (de él sale la escala) y dos que unir contando los vecinos:
+        // acercado entre dos muestras, la línea las sigue cruzando de borde a borde.
+        if (points.isNotEmpty() && drawnPoints.size >= 2) {
             val values = points.map { it.value }
             val minValue = values.min()
             val maxValue = values.max()
@@ -113,12 +118,16 @@ fun ParameterLineChart(
             drawLine(gridColor, Offset(0f, yFor(maxValue)), Offset(size.width, yFor(maxValue)), strokeWidth = 1f)
 
             val path = Path()
-            points.forEachIndexed { index, point ->
+            drawnPoints.forEachIndexed { index, point ->
                 val x = xFor(point.timestamp.epochSecond)
                 val y = yFor(point.value)
                 if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            drawPath(path, color = lineColor, style = Stroke(width = ChartLineStrokeWidth.toPx()))
+            // Los vecinos caen fuera de la ventana (y pueden salirse de la escala visible): se
+            // recorta al área de la gráfica, sin invadir las marcas del eje.
+            clipRect(left = 0f, top = 0f, right = size.width, bottom = chartBottom) {
+                drawPath(path, color = lineColor, style = Stroke(width = ChartLineStrokeWidth.toPx()))
+            }
 
             if (inspectTime != null) {
                 val x = xFor(inspectTime.coerceIn(visibleFrom, visibleTo))

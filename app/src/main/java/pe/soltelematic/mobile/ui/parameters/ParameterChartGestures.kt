@@ -6,10 +6,12 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToLong
 
-private const val LONG_PRESS_TIMEOUT_MS = 350L
-private const val TOUCH_SLOP_PX = 12f
+internal const val LONG_PRESS_TIMEOUT_MS = 350L
+internal const val TOUCH_SLOP_PX = 12f
 private const val DOUBLE_TAP_TIMEOUT_MS = 300L
 private const val DOUBLE_TAP_SLOP_PX = 40f
 
@@ -18,7 +20,27 @@ private const val DOUBLE_TAP_SLOP_PX = 40f
 // están lo bastante separados como para que la relación sea representativa de un pellizco real.
 private const val MIN_PINCH_DISTANCE_PX = 12f
 
-private enum class ChartGestureMode { UNDECIDED, ZOOM_PAN, PAN_ONE_FINGER, INSPECT, PASSTHROUGH }
+internal enum class ChartGestureMode { UNDECIDED, ZOOM_PAN, PAN_ONE_FINGER, INSPECT, PASSTHROUGH }
+
+/**
+ * A qué gesto corresponde lo que lleva el dedo hasta ahora (solo mientras está UNDECIDED):
+ * - dos dedos: pellizco/arrastre;
+ * - un dedo que se desplazó [TOUCH_SLOP_PX] desde donde tocó: arrastra la gráfica (con zoom y en
+ *   horizontal, ver oneFingerDragPansChart) o se cede a la lista;
+ * - un dedo quieto [LONG_PRESS_TIMEOUT_MS]: inspección, con o sin zoom.
+ *
+ * El desplazamiento es el NETO desde el toque, no la suma del camino: el temblor natural de un dedo
+ * "quieto" va y vuelve unos píxeles, y sumado durante 350 ms superaba el umbral y descartaba la
+ * inspección.
+ */
+internal fun decideChartGesture(pointers: Int, elapsedMs: Long, dx: Float, dy: Float, isZoomed: Boolean): ChartGestureMode =
+    when {
+        pointers >= 2 -> ChartGestureMode.ZOOM_PAN
+        hypot(dx, dy) >= TOUCH_SLOP_PX ->
+            if (oneFingerDragPansChart(isZoomed, dx, dy)) ChartGestureMode.PAN_ONE_FINGER else ChartGestureMode.PASSTHROUGH
+        elapsedMs >= LONG_PRESS_TIMEOUT_MS -> ChartGestureMode.INSPECT
+        else -> ChartGestureMode.UNDECIDED
+    }
 
 /**
  * Detector a mano en vez de detectTransformGestures/detectDragGestures de Compose: ninguno de los
@@ -49,9 +71,27 @@ suspend fun PointerInputScope.detectChartGestures(gestureState: ParameterChartsG
         var lastCentroid = down.position
         var lastAvgDistance = 0f
         var totalMovementPx = 0f
+        // Desplazamiento neto desde el toque: decide si un dedo arrastra la gráfica o la lista.
+        var netDrag = Offset.Zero
 
         while (true) {
-            val event = awaitPointerEvent()
+            // Mientras no se decide, la espera tiene plazo: un dedo quieto no genera eventos, y sin
+            // esto la pulsación larga solo se reconocía si llegaba algún movimiento después de los
+            // 350 ms (con el dedo realmente quieto, nunca).
+            val event = if (mode == ChartGestureMode.UNDECIDED) {
+                val remainingMs = LONG_PRESS_TIMEOUT_MS - (SystemClock.uptimeMillis() - downTimeMs)
+                if (remainingMs > 0) withTimeoutOrNull(remainingMs) { awaitPointerEvent() } else null
+            } else {
+                awaitPointerEvent()
+            }
+            if (event == null) {
+                // Pasó el plazo sin soltar ni desplazarse: el dedo sigue quieto donde estaba.
+                mode = decideChartGesture(1, SystemClock.uptimeMillis() - downTimeMs, netDrag.x, netDrag.y, gestureState.isZoomed)
+                if (mode == ChartGestureMode.INSPECT) {
+                    gestureState.setInspectTime(lastCentroid.x.toEpochSecond(gestureState, size.width))
+                }
+                continue
+            }
             val pressed = event.changes.filter { it.pressed }
 
             if (pressed.isEmpty()) {
@@ -83,17 +123,11 @@ suspend fun PointerInputScope.detectChartGestures(gestureState: ParameterChartsG
             val avgDistance = pressed.averageDistanceFromCentroid(centroid)
             val elapsedMs = SystemClock.uptimeMillis() - downTimeMs
             totalMovementPx += (centroid - lastCentroid).getDistance()
+            netDrag += centroid - lastCentroid
 
             when (mode) {
                 ChartGestureMode.UNDECIDED -> {
-                    mode = when {
-                        pressed.size >= 2 -> ChartGestureMode.ZOOM_PAN
-                        elapsedMs >= LONG_PRESS_TIMEOUT_MS && totalMovementPx < TOUCH_SLOP_PX -> ChartGestureMode.INSPECT
-                        totalMovementPx >= TOUCH_SLOP_PX -> {
-                            if (gestureState.isZoomed) ChartGestureMode.PAN_ONE_FINGER else ChartGestureMode.PASSTHROUGH
-                        }
-                        else -> ChartGestureMode.UNDECIDED
-                    }
+                    mode = decideChartGesture(pressed.size, elapsedMs, netDrag.x, netDrag.y, gestureState.isZoomed)
                     if (mode == ChartGestureMode.INSPECT) {
                         gestureState.setInspectTime(centroid.x.toEpochSecond(gestureState, size.width))
                     }
@@ -136,6 +170,14 @@ suspend fun PointerInputScope.detectChartGestures(gestureState: ParameterChartsG
         }
     }
 }
+
+/**
+ * Un dedo solo arrastra la gráfica si hay zoom y el movimiento es sobre todo horizontal, como iOS
+ * (ChartListGestureView.shouldPan); si no, el gesto es de la lista y desplaza la pantalla. Antes
+ * bastaba con el zoom, y deslizar en vertical sobre una gráfica ampliada quedaba atrapado en ella.
+ */
+internal fun oneFingerDragPansChart(isZoomed: Boolean, dx: Float, dy: Float): Boolean =
+    isZoomed && abs(dx) > abs(dy)
 
 private fun List<PointerInputChange>.centroid(): Offset {
     if (isEmpty()) return Offset.Zero
