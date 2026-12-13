@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pe.soltelematic.mobile.core.result.ApiResult
+import pe.soltelematic.mobile.core.session.SessionCleaner
 import pe.soltelematic.mobile.core.storage.UserPreferencesDataStore
 import pe.soltelematic.mobile.domain.model.VolumeUnit
 import pe.soltelematic.mobile.domain.repository.AssetRepository
@@ -20,7 +21,8 @@ import pe.soltelematic.mobile.domain.repository.AuthRepository
 class AccountViewModel(
     private val authRepository: AuthRepository,
     private val assetRepository: AssetRepository,
-    private val userPreferences: UserPreferencesDataStore
+    private val userPreferences: UserPreferencesDataStore,
+    private val sessionCleaner: SessionCleaner
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AccountUiState())
@@ -74,12 +76,10 @@ class AccountViewModel(
 
     fun onLogout() {
         viewModelScope.launch {
-            // Primero se revoca en el servidor y se borra la sesión local (siempre, ver
-            // AuthRepository.logout); después, lo que ya hacía.
-            authRepository.logout()
-            // Sin esto, el siguiente usuario que inicie sesión en este dispositivo vería
-            // la flota del anterior hasta el próximo refresh.
-            assetRepository.clear()
+            // Revoca, borra la sesión local, detiene los sondeos y borra flota y alertas: lo mismo
+            // que cuando la sesión expira (ver SessionCleaner). Sin esto, el siguiente usuario de
+            // este dispositivo vería los datos del anterior.
+            sessionCleaner.logout()
             _loggedOut.emit(Unit)
         }
     }

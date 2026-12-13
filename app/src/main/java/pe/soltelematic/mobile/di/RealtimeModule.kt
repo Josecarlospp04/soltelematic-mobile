@@ -4,6 +4,7 @@ import org.koin.dsl.module
 import pe.soltelematic.mobile.core.network.RealtimePoller
 import pe.soltelematic.mobile.core.network.SocketRealtimeClient
 import pe.soltelematic.mobile.core.network.UnseenEventsPoller
+import pe.soltelematic.mobile.core.session.SessionCleaner
 
 // RealtimePoller es el mecanismo principal de Bloque C (polling a devices/latest). Socket
 // RealtimeClient está implementado pero apagado por flag (ver SOCKET_REALTIME_ENABLED) -- se
@@ -13,5 +14,14 @@ val realtimeModule = module {
     single { RealtimePoller(get()) }
     single { SocketRealtimeClient(get()) }
     single { UnseenEventsPoller(get(), get()) }
+    // Cerrar sesión (AccountViewModel) y sesión expirada (SoltelematicNavHost) limpian por aquí.
+    single {
+        SessionCleaner(
+            authRepository = get(),
+            pollers = listOf(get<RealtimePoller>(), get<UnseenEventsPoller>()),
+            assetRepository = get(),
+            eventsRepository = get()
+        )
+    }
 }
 

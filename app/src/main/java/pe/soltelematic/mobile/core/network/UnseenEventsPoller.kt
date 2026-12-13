@@ -6,6 +6,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import pe.soltelematic.mobile.core.result.ApiResult
+import pe.soltelematic.mobile.core.session.SessionPoller
 import pe.soltelematic.mobile.core.storage.SeenEventsStore
 import pe.soltelematic.mobile.domain.repository.EventsRepository
 
@@ -30,7 +32,7 @@ private const val POLL_INTERVAL_MS = 30_000L
 class UnseenEventsPoller(
     private val eventsRepository: EventsRepository,
     private val seenEventsStore: SeenEventsStore
-) {
+) : SessionPoller {
     private val _unseenCount = MutableStateFlow(0)
     val unseenCount: StateFlow<Int> = _unseenCount.asStateFlow()
 
@@ -52,6 +54,14 @@ class UnseenEventsPoller(
         pollJob = scope.launch {
             isForeground.collectLatest { foreground -> if (foreground) pollLoop() }
         }
+    }
+
+    // Al cerrar o expirar la sesión (ver SessionCleaner). El contador vuelve a 0 para que el
+    // siguiente usuario no vea el punto de no vistas del anterior.
+    override suspend fun stop() {
+        pollJob?.cancelAndJoin()
+        pollJob = null
+        _unseenCount.value = 0
     }
 
     private suspend fun pollLoop() {

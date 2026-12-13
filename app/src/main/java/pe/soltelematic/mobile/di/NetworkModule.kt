@@ -63,7 +63,8 @@ val networkModule = module {
     // quien primero los consume es el interceptor y el authenticator de abajo.
     single<TokenStorage> { SecureTokenStorage(androidContext()) }
     single { UserPreferencesDataStore(androidContext()) }
-    single { SeenEventsStore(androidContext()) }
+    // Por usuario: el id lo guarda TokenStorage al llamar a /user (ver SeenEventsStore).
+    single { SeenEventsStore(androidContext()) { get<TokenStorage>().getUserId() } }
 
     // --- Cliente/Retrofit/API "pelados": sin AuthInterceptor ni TokenAuthenticator.
     // Rompen el ciclo: el cliente principal necesita un TokenAuthenticator, que necesita

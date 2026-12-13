@@ -7,11 +7,13 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import pe.soltelematic.mobile.core.result.ApiResult
+import pe.soltelematic.mobile.core.session.SessionPoller
 import pe.soltelematic.mobile.domain.repository.AssetRepository
 
 private const val TAG = "RealtimePoller"
@@ -27,7 +29,7 @@ private const val POLL_INTERVAL_MS = 7_000L
  * ProcessLifecycleOwner abajo), así que al volver a primer plano se pide todo lo que cambió
  * mientras estuvo en pausa, en vez de perder esa ventana.
  */
-class RealtimePoller(private val assetRepository: AssetRepository) {
+class RealtimePoller(private val assetRepository: AssetRepository) : SessionPoller {
 
     private var time: Long = Instant.now().epochSecond
     private val isForeground = MutableStateFlow(true)
@@ -55,6 +57,14 @@ class RealtimePoller(private val assetRepository: AssetRepository) {
             // Sin distinctUntilChanged: isForeground ya es un StateFlow, confla por sí solo.
             isForeground.collectLatest { foreground -> if (foreground) pollLoop() }
         }
+    }
+
+    // Al cerrar o expirar la sesión (ver SessionCleaner). El `time` vuelve a "ahora": el siguiente
+    // usuario empieza con la carga completa de devices/map, no con los cambios del anterior.
+    override suspend fun stop() {
+        pollJob?.cancelAndJoin()
+        pollJob = null
+        time = Instant.now().epochSecond
     }
 
     private suspend fun pollLoop() {

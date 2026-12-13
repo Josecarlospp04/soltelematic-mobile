@@ -1,0 +1,88 @@
+package pe.soltelematic.mobile.core.session
+
+import java.lang.reflect.Proxy
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import pe.soltelematic.mobile.domain.repository.AssetRepository
+import pe.soltelematic.mobile.domain.repository.AuthRepository
+import pe.soltelematic.mobile.domain.repository.EventsRepository
+
+// Implementación que falla en cualquier método no sobrescrito: si SessionCleaner llegara a usar
+// algo más que logout()/clear(), el test lo delata.
+private inline fun <reified T : Any> unused(): T =
+    Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, _ ->
+        throw UnsupportedOperationException("${T::class.simpleName}.${method.name} no debería llamarse")
+    } as T
+
+private class FakeAuth(private val log: MutableList<String>) : AuthRepository by unused() {
+    override suspend fun logout() { log += "revocar sesión" }
+}
+
+private class FakeAssets(private val log: MutableList<String>) : AssetRepository by unused() {
+    override suspend fun clear() { log += "borrar flota" }
+}
+
+private class FakeEvents(private val log: MutableList<String>) : EventsRepository by unused() {
+    override suspend fun clear() { log += "borrar alertas" }
+}
+
+private class FakePoller(private val name: String, private val log: MutableList<String>) : SessionPoller {
+    override suspend fun stop() { log += "detener $name" }
+}
+
+/**
+ * Cerrar sesión y sesión expirada deben limpiar exactamente lo mismo (pendiente de privacidad
+ * anotado en el port a iOS: al expirar quedaban la flota y las alertas del usuario anterior).
+ */
+class SessionCleanerTest {
+
+    private fun cleaner(log: MutableList<String>) = SessionCleaner(
+        authRepository = FakeAuth(log),
+        pollers = listOf(FakePoller("posiciones", log), FakePoller("no vistas", log)),
+        assetRepository = FakeAssets(log),
+        eventsRepository = FakeEvents(log)
+    )
+
+    @Test
+    fun `logout stops pollers, revokes, then clears fleet and alerts`() {
+        val log = mutableListOf<String>()
+        runBlocking { cleaner(log).logout() }
+        assertEquals(
+            listOf("detener posiciones", "detener no vistas", "revocar sesión", "borrar flota", "borrar alertas"),
+            log
+        )
+    }
+
+    @Test
+    fun `session expiry stops pollers, then clears fleet and alerts`() {
+        val log = mutableListOf<String>()
+        runBlocking { cleaner(log).onSessionExpired() }
+        assertEquals(
+            listOf("detener posiciones", "detener no vistas", "borrar flota", "borrar alertas"),
+            log
+        )
+    }
+
+    @Test
+    fun `logout and expiry do the same cleanup, logout only adds the revoke`() {
+        val logoutLog = mutableListOf<String>()
+        val expiryLog = mutableListOf<String>()
+        runBlocking {
+            cleaner(logoutLog).logout()
+            cleaner(expiryLog).onSessionExpired()
+        }
+        assertEquals(expiryLog, logoutLog - "revocar sesión")
+    }
+
+    @Test
+    fun `data is cleared only after every poller has stopped`() {
+        listOf<suspend SessionCleaner.() -> Unit>({ logout() }, { onSessionExpired() }).forEach { action ->
+            val log = mutableListOf<String>()
+            runBlocking { cleaner(log).action() }
+            val lastStop = log.indexOfLast { it.startsWith("detener") }
+            val firstClear = log.indexOfFirst { it.startsWith("borrar") }
+            assertEquals(true, lastStop < firstClear)
+        }
+    }
+}

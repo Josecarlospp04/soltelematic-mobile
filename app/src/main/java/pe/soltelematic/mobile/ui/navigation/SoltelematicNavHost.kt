@@ -21,6 +21,7 @@ import org.koin.compose.koinInject
 import pe.soltelematic.mobile.core.navigation.MapFocusRequestBus
 import pe.soltelematic.mobile.core.network.AuthEventBus
 import pe.soltelematic.mobile.core.network.UnseenEventsPoller
+import pe.soltelematic.mobile.core.session.SessionCleaner
 import pe.soltelematic.mobile.domain.repository.AuthRepository
 import pe.soltelematic.mobile.ui.account.AccountScreen
 import pe.soltelematic.mobile.ui.alerts.CreateAlertScreen
@@ -57,7 +58,8 @@ fun SoltelematicNavHost(
     authRepository: AuthRepository = koinInject(),
     authEventBus: AuthEventBus = koinInject(),
     unseenEventsPoller: UnseenEventsPoller = koinInject(),
-    mapFocusRequestBus: MapFocusRequestBus = koinInject()
+    mapFocusRequestBus: MapFocusRequestBus = koinInject(),
+    sessionCleaner: SessionCleaner = koinInject()
 ) {
     val startDestination = if (authRepository.hasStoredSession()) {
         Destination.Map.route
@@ -66,9 +68,11 @@ fun SoltelematicNavHost(
     }
 
     // Si el TokenAuthenticator agota el refresh y cierra la sesión mientras el usuario
-    // está en Mapa, esto lo regresa a Login limpiando todo el back stack.
+    // está en Mapa, esto lo regresa a Login limpiando todo el back stack. Antes, la misma
+    // limpieza que Cerrar sesión (sondeos, flota y alertas, ver SessionCleaner).
     LaunchedEffect(Unit) {
         authEventBus.sessionExpired.collect {
+            sessionCleaner.onSessionExpired()
             navController.navigate(Destination.Login.route) {
                 popUpTo(navController.graph.id) { inclusive = true }
             }
