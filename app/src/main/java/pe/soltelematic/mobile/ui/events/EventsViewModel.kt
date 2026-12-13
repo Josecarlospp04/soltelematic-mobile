@@ -205,7 +205,7 @@ class EventsViewModel(
                     _uiState.update {
                         it.copy(
                             isLoadingMore = false,
-                            searchResults = it.searchResults + result.data.items,
+                            searchResults = mergeEventPages(it.searchResults, result.data.items),
                             searchHasMore = result.data.hasMore
                         )
                     }

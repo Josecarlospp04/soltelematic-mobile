@@ -33,8 +33,8 @@ class ParameterChartsGestureState(series: List<ParameterSeries>) {
 
     // No tiene sentido acercar más allá de donde la serie más densa deja de aportar detalle real
     // (hasta 500 puntos por LTTB, ver ParametersResponseDto) -- 4 muestras de esa serie es el punto
-    // en el que seguir acercando ya no revela nada nuevo. Piso de 30s para series muy cortas o con
-    // un solo punto.
+    // en el que seguir acercando ya no revela nada nuevo. Piso de 30s, pero nunca mayor que el rango
+    // total: con menos de 30s de datos (o un solo punto) no se puede acercar.
     val minSpanSeconds: Long
 
     var visibleFrom: Long by mutableStateOf(0L)
@@ -65,7 +65,12 @@ class ParameterChartsGestureState(series: List<ParameterSeries>) {
             .map { it.points.averageIntervalSeconds() }
             .filter { it > 0.0 }
             .minOrNull() ?: (fullTo - fullFrom).toDouble()
-        minSpanSeconds = (densestAverageIntervalSeconds * 4).roundToLong().coerceIn(30L, fullTo - fullFrom)
+        // Como iOS (ChartZoom.minSpan): el piso de 30 s nunca supera el rango total. Con menos de 30 s de
+        // datos (o 0/1 punto, rango de 1 s) la ventana mínima es el rango entero y no se puede acercar.
+        // Antes era coerceIn(30, rango), que con un rango menor de 30 s lanzaba IllegalArgumentException.
+        minSpanSeconds = (densestAverageIntervalSeconds * 4).roundToLong()
+            .coerceAtLeast(30L)
+            .coerceAtMost(fullTo - fullFrom)
 
         rawVisibleFrom = fullFrom
         rawVisibleTo = fullTo
