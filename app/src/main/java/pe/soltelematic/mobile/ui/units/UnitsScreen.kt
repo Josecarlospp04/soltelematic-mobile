@@ -50,6 +50,8 @@ import coil.compose.AsyncImage
 import kotlin.math.roundToInt
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import pe.soltelematic.mobile.ui.theme.isDarkSurface
+import pe.soltelematic.mobile.ui.theme.StatusLabelColors
 import pe.soltelematic.mobile.R
 import pe.soltelematic.mobile.core.format.normalizeSpeedUnit
 import pe.soltelematic.mobile.core.format.normalizeSpeedUnitSuffix
@@ -278,8 +280,8 @@ private fun UnitRow(asset: Asset, imageLoader: ImageLoader, onClick: () -> Unit)
 
 @Composable
 private fun UnitStatusBadge(status: AssetStatus) {
-    val colors = LocalSoltelematicColors.current
-    val (color, wash) = statusPillColors(status.type, colors)
+    // Texto con 4,5:1 sobre su fondo (ver StatusLabelColors); la franja de la fila sigue con el token.
+    val labelColors = StatusLabelColors.app(status.type, isDarkSurface())
     AssistChip(
         onClick = {},
         enabled = false,
@@ -292,7 +294,10 @@ private fun UnitStatusBadge(status: AssetStatus) {
                 overflow = TextOverflow.Ellipsis
             )
         },
-        colors = AssistChipDefaults.assistChipColors(disabledContainerColor = wash, disabledLabelColor = color)
+        colors = AssistChipDefaults.assistChipColors(
+            disabledContainerColor = labelColors.background.toColor(),
+            disabledLabelColor = labelColors.text.toColor()
+        )
     )
 }
 
@@ -325,7 +330,7 @@ private fun statusPillColors(type: AssetStatusType, colors: SoltelematicColors) 
     AssetStatusType.OFFLINE, AssetStatusType.UNKNOWN -> colors.statusOffline to colors.statusOfflineWash
 }
 
-// Mismo patrón que AssetBottomSheet.toComposeColorOrDefault -- duplicado a propósito (convención
+// Parseo del hex del ícono que manda el servidor -- duplicado a propósito (convención
 // del proyecto). El fallback acá es el color de estado (el mismo que ya pinta el riel de la fila),
 // no un gris genérico, para que la flecha nunca quede descolorida si el servidor no manda hex.
 private fun String.toComposeColorOrDefault(default: Color): Color =

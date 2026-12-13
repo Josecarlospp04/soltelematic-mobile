@@ -40,6 +40,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import pe.soltelematic.mobile.ui.theme.textColor
+import pe.soltelematic.mobile.ui.theme.isDarkSurface
+import pe.soltelematic.mobile.ui.theme.StatusLabelColors
 import pe.soltelematic.mobile.R
 import pe.soltelematic.mobile.core.format.formatDurationCompact
 import pe.soltelematic.mobile.core.format.isDurationStat
@@ -179,8 +182,8 @@ private fun Instant?.toLastReportTimeText(): String = this?.let { LAST_REPORT_TI
  */
 @Composable
 private fun StatusPill(status: AssetStatus) {
-    val colors = LocalSoltelematicColors.current
-    val (color, wash) = statusPillColors(status.type, colors)
+    // Texto con 4,5:1 sobre su fondo (ver StatusLabelColors).
+    val labelColors = StatusLabelColors.app(status.type, isDarkSurface())
     AssistChip(
         onClick = {},
         enabled = false,
@@ -194,23 +197,16 @@ private fun StatusPill(status: AssetStatus) {
             )
         },
         colors = AssistChipDefaults.assistChipColors(
-            disabledContainerColor = wash,
-            disabledLabelColor = color
+            disabledContainerColor = labelColors.background.toColor(),
+            disabledLabelColor = labelColors.text.toColor()
         )
     )
 }
 
-private fun statusPillColors(type: AssetStatusType, colors: SoltelematicColors) = when (type) {
-    AssetStatusType.ONLINE -> colors.statusMoving to colors.statusMovingWash
-    AssetStatusType.ENGINE, AssetStatusType.ACK -> colors.statusIdle to colors.statusIdleWash
-    AssetStatusType.BLOCKED -> colors.statusAlert to colors.statusAlertWash
-    AssetStatusType.OFFLINE, AssetStatusType.UNKNOWN -> colors.statusOffline to colors.statusOfflineWash
-}
-
 /**
  * Etiqueta propia por status.type en vez del status.title crudo del servidor (jerga de
- * protocolo, p. ej. "ACK"). Duplicada a propósito (mismo criterio que toComposeColorOrDefault en
- * AssetBottomSheet.kt): seis líneas de mapeo no justifican compartir una función entre pantallas.
+ * protocolo, p. ej. "ACK"). Duplicada a propósito (convención del proyecto): seis líneas de
+ * mapeo no justifican compartir una función entre pantallas.
  */
 @Composable
 private fun AssetStatus.label(): String = when (type) {
@@ -372,7 +368,7 @@ private fun LastSeenLine(detail: AssetDetail, freshness: LastSeenFreshness) {
         Text(
             text = "${detail.lastSeenAt.toLastSeenDateTimeText()} · ${relativeLastSeenText(detail.lastSeenAt)}",
             style = MaterialTheme.typography.bodyMedium,
-            color = freshness.toColor()
+            color = freshness.textColor(isDarkSurface()).toColor()
         )
     }
 }
@@ -495,15 +491,3 @@ private fun statTileColor(stat: UnitStat, colors: SoltelematicColors): Color {
 private fun UnitStat.numericValue(): Double? =
     value?.let { Regex("""\d+(\.\d+)?""").find(it)?.value?.toDoubleOrNull() }
 
-// Duplicado deliberado del helper homónimo privado en AssetBottomSheet.kt/AssetDetailScreen.kt --
-// mismo criterio que las otras duplicaciones de este sprint: tres líneas no ameritan un archivo
-// util compartido. Los 3 estados ahora leen de los tokens fijos de estado en vez de hex propios.
-@Composable
-private fun LastSeenFreshness.toColor(): Color {
-    val colors = LocalSoltelematicColors.current
-    return when (this) {
-        LastSeenFreshness.RECENT -> colors.statusMoving
-        LastSeenFreshness.STALE -> colors.statusIdle
-        LastSeenFreshness.VERY_STALE -> colors.statusAlert
-    }
-}

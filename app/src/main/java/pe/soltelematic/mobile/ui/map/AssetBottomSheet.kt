@@ -39,6 +39,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import pe.soltelematic.mobile.ui.theme.isDarkSurface
+import pe.soltelematic.mobile.ui.theme.StatusLabelColors
 import pe.soltelematic.mobile.R
 import pe.soltelematic.mobile.core.format.formatDurationCompact
 import pe.soltelematic.mobile.core.format.normalizeSpeedUnit
@@ -232,17 +234,18 @@ private fun HeaderRow(asset: Asset) {
 
 @Composable
 private fun StatusPill(status: AssetStatus) {
-    // Color viene del servidor y se muestra tal cual: no se recolorea (ver toComposeColorOrDefault
-    // más abajo). El texto sí se traduce -- status.label().
-    val color = status.colorHex.toComposeColorOrDefault()
+    // Tono del servidor (fondo al 15 %, aplanado sobre la hoja). El texto se ajusta hasta 4,5:1
+    // sobre ese fondo (ver StatusLabelColors): el amarillo puro de "Detenida" daba 1,05:1. El texto
+    // de la etiqueta sí se traduce -- status.label().
+    val labelColors = StatusLabelColors.server(status.colorHex, isDarkSurface())
     AssistChip(
         onClick = {},
         enabled = false,
         shape = SoltelematicPillShape,
         label = { Text(status.label().uppercase(), style = MaterialTheme.typography.labelLarge) },
         colors = AssistChipDefaults.assistChipColors(
-            disabledContainerColor = color.copy(alpha = 0.15f),
-            disabledLabelColor = color
+            disabledContainerColor = labelColors.background.toColor(),
+            disabledLabelColor = labelColors.text.toColor()
         )
     )
 }
@@ -253,8 +256,8 @@ private fun StatusPill(status: AssetStatus) {
  * title del servidor -- mostrar la jerga de un estado nuevo que la plataforma agregue mañana es
  * más útil que "Desconocido" a secas -- y solo si ni eso hay, a asset_status_unknown.
  *
- * Duplicada en AssetDetailScreen.kt (mismo criterio que toComposeColorOrDefault más abajo):
- * seis líneas de mapeo no justifican compartir una función entre las dos pantallas.
+ * Duplicada en AssetDetailScreen.kt a propósito (convención del proyecto): seis líneas de mapeo
+ * no justifican compartir una función entre las dos pantallas.
  */
 @Composable
 private fun AssetStatus.label(): String = when (type) {
@@ -368,6 +371,3 @@ private fun ActionsRow(onOpenDetail: () -> Unit, onOpenHistory: () -> Unit) {
         }
     }
 }
-
-private fun String?.toComposeColorOrDefault(): Color =
-    runCatching { Color(android.graphics.Color.parseColor(this)) }.getOrDefault(Color.Gray)
