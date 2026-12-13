@@ -1,6 +1,9 @@
 package pe.soltelematic.mobile.ui.events
 
 import androidx.compose.foundation.background
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -177,7 +180,11 @@ fun EventsScreen(
                 onDismiss = { showFilterSheet = false }
             )
         }
-        Box(
+        // Deslizar hacia abajo para actualizar, como en iOS: también con la bandeja vacía o con error,
+        // por eso esos estados van en un contenedor desplazable (ScrollableCenter).
+        PullToRefreshBox(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = viewModel::onRefresh,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
@@ -185,20 +192,27 @@ fun EventsScreen(
         ) {
             when {
                 uiState.isLoading -> CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                uiState.error != null -> EventsErrorState(error = uiState.error!!, onRetry = viewModel::onRetry)
+                uiState.error != null -> ScrollableCenter {
+                    EventsErrorState(error = uiState.error!!, onRetry = viewModel::onRetry)
+                }
                 // searchError con la búsqueda vacía es un fallo de red, no "sin resultados" -- sin
                 // esto se veía indistinguible de una búsqueda que de verdad no encontró nada.
-                uiState.isFiltering && uiState.searchError != null && uiState.searchResults.isEmpty() ->
+                uiState.isFiltering && uiState.searchError != null && uiState.searchResults.isEmpty() -> ScrollableCenter {
                     EventsErrorState(error = uiState.searchError!!, onRetry = viewModel::onRetrySearch)
-                uiState.visibleEvents.isEmpty() && !uiState.isSearching -> EventsEmptyState(
-                    isFiltering = uiState.isFiltering,
-                    hasActiveFilter = uiState.filter.isActive,
-                    onClearFilters = viewModel::onClearFilter
-                )
+                }
+                uiState.visibleEvents.isEmpty() && !uiState.isSearching -> ScrollableCenter {
+                    EventsEmptyState(
+                        isFiltering = uiState.isFiltering,
+                        hasActiveFilter = uiState.filter.isActive,
+                        onClearFilters = viewModel::onClearFilter,
+                        onAdjustNotifications = onOpenManageAlerts
+                    )
+                }
                 else -> EventsListContent(
                     uiState = uiState,
                     onLoadMore = viewModel::onLoadMore,
                     onRowVisible = viewModel::onEventRowVisible,
+                    onInboxTopShown = viewModel::onInboxTopShown,
                     onOpenAssetDetail = onOpenAssetDetail,
                     onOpenEventMap = { event ->
                         val resolution = uiState.addresses[event.id]
@@ -214,6 +228,20 @@ fun EventsScreen(
                 )
             }
         }
+    }
+}
+
+/** Centrado y desplazable a la vez: sin desplazamiento, el gesto de actualizar no llega a PullToRefreshBox. */
+@Composable
+private fun ScrollableCenter(content: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .fillMaxWidth()
+                .heightIn(min = maxHeight)
+        ) { content() }
     }
 }
 
@@ -346,7 +374,12 @@ private fun EventsErrorState(error: ApiError, onRetry: () -> Unit) {
  * que el usuario mismo puede deshacer borrando el texto, no amerita la misma puesta en escena.
  */
 @Composable
-private fun EventsEmptyState(isFiltering: Boolean, hasActiveFilter: Boolean, onClearFilters: () -> Unit) {
+private fun EventsEmptyState(
+    isFiltering: Boolean,
+    hasActiveFilter: Boolean,
+    onClearFilters: () -> Unit,
+    onAdjustNotifications: () -> Unit
+) {
     if (hasActiveFilter) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -396,10 +429,8 @@ private fun EventsEmptyState(isFiltering: Boolean, hasActiveFilter: Boolean, onC
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        // Sin destino de "ajustes de notificaciones" en la navegación todavía (ver
-        // Destinations.kt) -- el botón queda sin acción a propósito, no se simula (ver
-        // resumen de la tarea).
-        OutlinedButton(onClick = {}, shape = SoltelematicShapes.small, modifier = Modifier.padding(top = SoltelematicSpacing.sm)) {
+        // Abre Gestionar alertas, igual que en iOS.
+        OutlinedButton(onClick = onAdjustNotifications, shape = SoltelematicShapes.small, modifier = Modifier.padding(top = SoltelematicSpacing.sm)) {
             Text(stringResource(R.string.events_empty_action), style = MaterialTheme.typography.labelLarge)
         }
     }
@@ -410,11 +441,20 @@ private fun EventsListContent(
     uiState: EventsUiState,
     onLoadMore: () -> Unit,
     onRowVisible: (Int, GeoPoint?) -> Unit,
+    onInboxTopShown: () -> Unit,
     onOpenAssetDetail: (Int) -> Unit,
     onOpenEventMap: (AlertEvent) -> Unit
 ) {
     val listState = rememberLazyListState()
     val events = uiState.visibleEvents
+
+    // La primera fila de la bandeja a la vista: todo queda visto (como iOS). Vuelve a dispararse si
+    // llega una alerta más nueva mientras el comienzo sigue a la vista.
+    val isAtTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    val inboxNewestId = uiState.inboxNewestId
+    LaunchedEffect(isAtTop, inboxNewestId) {
+        if (isAtTop && inboxNewestId != null) onInboxTopShown()
+    }
 
     val shouldLoadMore by remember {
         derivedStateOf {

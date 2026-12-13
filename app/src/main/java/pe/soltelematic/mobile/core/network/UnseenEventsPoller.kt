@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import pe.soltelematic.mobile.core.result.ApiResult
 import pe.soltelematic.mobile.core.session.SessionPoller
@@ -64,14 +64,18 @@ class UnseenEventsPoller(
         _unseenCount.value = 0
     }
 
+    // Cuando la marca de "visto" se mueve (al ver el comienzo de la bandeja, ver
+    // EventsViewModel.onInboxTopShown) se vuelve a preguntar en seguida: sin esto el punto seguía
+    // encendido hasta 30 s después de ver las alertas.
     private suspend fun pollLoop() {
-        while (true) {
-            val sinceId = seenEventsStore.lastSeenEventId.first()
-            when (val result = eventsRepository.getUnseenCount(sinceId)) {
-                is ApiResult.Success -> _unseenCount.value = result.data
-                is ApiResult.Error -> Log.w(TAG, "getUnseenCount(sinceId=$sinceId) falló: ${result.error}")
+        seenEventsStore.lastSeenEventId.distinctUntilChanged().collectLatest { sinceId ->
+            while (true) {
+                when (val result = eventsRepository.getUnseenCount(sinceId)) {
+                    is ApiResult.Success -> _unseenCount.value = result.data
+                    is ApiResult.Error -> Log.w(TAG, "getUnseenCount(sinceId=$sinceId) falló: ${result.error}")
+                }
+                delay(POLL_INTERVAL_MS)
             }
-            delay(POLL_INTERVAL_MS)
         }
     }
 }

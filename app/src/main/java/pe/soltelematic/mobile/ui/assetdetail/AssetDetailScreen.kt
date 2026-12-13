@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -94,18 +93,6 @@ fun AssetDetailScreen(
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.asset_detail_back)
-                        )
-                    }
-                },
-                actions = {
-                    // Sin función de favorito en el ViewModel/repositorio todavía (no existe en
-                    // ningún lado del código): ícono decorativo e inerte a propósito, no se
-                    // inventa la funcionalidad en esta tarea de solo-estilo.
-                    IconButton(onClick = {}) {
-                        Icon(
-                            Icons.Filled.Star,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },

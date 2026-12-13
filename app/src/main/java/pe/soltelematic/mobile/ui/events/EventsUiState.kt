@@ -6,12 +6,13 @@ import pe.soltelematic.mobile.domain.model.AlertEvent
 /**
  * Dos fuentes independientes, nunca mezcladas (ver EventsRepository, Sprint 3A Bloque 1):
  * cachedEvents viene de Room (bandeja sin filtrar, sirve offline); searchResults viene siempre
- * de red (el buscador -- que también sirve como filtro por unidad, el servidor busca en
- * "message" y en "device.name" -- no tiene caché posible). isFiltering decide cuál se muestra;
+ * de red (el buscador -- en la práctica el servidor solo encuentra por nombre de unidad, probado
+ * en iOS: "exceso", "velocidad" o "encendido" dan 0 resultados -- no tiene caché posible). isFiltering decide cuál se muestra;
  * cargar más pagina la fuente activa, cada una con su propio hasMore.
  */
 data class EventsUiState(
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false, // deslizar hacia abajo para actualizar (ver EventsViewModel.onRefresh)
     val error: ApiError? = null,
     val isOffline: Boolean = false, // fallo de red en la bandeja, pero hay caché -- se muestra con aviso
     val cachedEvents: List<AlertEvent> = emptyList(),
@@ -41,6 +42,9 @@ data class EventsUiState(
     val isFiltering: Boolean get() = searchQuery.isNotBlank() || filter.isActive
     val visibleEvents: List<AlertEvent> get() = if (isFiltering) searchResults else cachedEvents
     val hasMorePages: Boolean get() = if (isFiltering) searchHasMore else inboxHasMore
+
+    /** Lo que queda visto al ver el comienzo de la bandeja; null con búsqueda o filtros, o sin alertas. */
+    val inboxNewestId: Int? get() = if (isFiltering) null else cachedEvents.maxOfOrNull { it.id }
 }
 
 // Duplicado a propósito de HistoryUiState.AddressResolution: mismo criterio que errorMessage()

@@ -30,7 +30,7 @@
     <string name="forgot_confirmation_message">Si ese correo está registrado, recibirás instrucciones para restablecer tu contraseña</string>
     <string name="forgot_back_to_login">Volver al inicio de sesión</string>
 
-    <string name="map_search_placeholder">Buscar unidad, placa o conductor</string>
+    <string name="map_search_placeholder">Buscar por unidad</string>
     <string name="map_search_clear">Limpiar búsqueda</string>
     <string name="map_center_my_location">Centrar en mi ubicación</string>
     <string name="map_fit_all">Ajustar zoom a todas</string>
@@ -240,7 +240,7 @@
     <string name="parameter_charts_key_unknown">Otro parámetro</string>
 
     <string name="events_title">Alertas</string>
-    <string name="events_search_placeholder">Buscar por unidad o tipo</string>
+    <string name="events_search_placeholder">Buscar por unidad</string>
     <string name="events_empty_title">Sin alertas nuevas</string>
     <string name="events_empty_message">Te avisaremos aquí cuando una unidad supere un umbral o salga de una geocerca.</string>
     <string name="events_empty_action">Ajustar notificaciones</string>

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import pe.soltelematic.mobile.R
 import pe.soltelematic.mobile.core.format.normalizeSpeedUnitSuffix
+import pe.soltelematic.mobile.ui.events.eventTimeText
 import pe.soltelematic.mobile.domain.model.AlertEvent
 import pe.soltelematic.mobile.domain.model.AlertEventType
 import pe.soltelematic.mobile.ui.events.AddressResolution
@@ -49,12 +50,9 @@ import pe.soltelematic.mobile.ui.theme.SoltelematicMinTouchTarget
 import pe.soltelematic.mobile.ui.theme.SoltelematicShapes
 import pe.soltelematic.mobile.ui.theme.SoltelematicSpacing
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 private val IconCircleSize = 40.dp
 private val UnseenDotSize = 10.dp
-private val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 
 /**
  * Tarjeta de un evento de la bandeja de alertas (Sprint 3A, Bloque 2). unseen se calcula en
@@ -129,7 +127,7 @@ fun EventCard(
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = event.occurredAt.toTimeText(),
+                    text = eventTimeText(event.occurredAt, now = Instant.now()),
                     style = SoltelematicMetricTypography.small,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -242,5 +240,3 @@ internal fun AddressLine(resolution: AddressResolution?, modifier: Modifier = Mo
         modifier = modifier
     )
 }
-
-private fun Instant?.toTimeText(): String = this?.let { TIME_FORMAT.format(it) } ?: "--:--"

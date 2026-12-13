@@ -19,18 +19,6 @@ import pe.soltelematic.mobile.domain.repository.EventsRepository
 
 private const val SEARCH_DEBOUNCE_MS = 300L
 
-// Los eventos se muestran id DESC (más nuevo arriba). El primer LaunchedEffect en disparar al
-// abrir la pantalla es casi siempre el de la fila más arriba -- el id MÁS ALTO de todos, no el
-// más bajo -- porque es la primera fila que Compose compone. Si se llamara a
-// SeenEventsStore.markSeen() con ese id de inmediato, se marcaría como visto TODO lo que hay
-// debajo (el store solo puede subir el umbral, nunca bajarlo), aunque el usuario no haya bajado
-// más allá de la primera fila -- exactamente el bug que se quiere evitar. Por eso acá se seguido
-// el mínimo id visto en esta sesión (se actualiza fila a fila, sin importar el orden en que
-// disparen los LaunchedEffect) y solo se persiste tras una pausa breve sin filas nuevas: para
-// cuando esa pausa se cumple, todas las filas que entraron en el mismo "golpe" inicial ya
-// actualizaron el mínimo, así que lo que se guarda es el id de la fila MÁS BAJA realmente
-// mostrada, no el de la primera en dispararse.
-private const val MARK_SEEN_DEBOUNCE_MS = 500L
 
 /**
  * assetDetailRepository.getAddress() se reutiliza tal cual (Sprint 2A/2B): un solo endpoint de
@@ -54,9 +42,6 @@ class EventsViewModel(
     private var searchPage = 1
     private var searchJob: Job? = null
     private var loadMoreSearchJob: Job? = null
-
-    private var minVisibleEventId: Int? = null
-    private var markSeenJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -105,30 +90,57 @@ class EventsViewModel(
         _uiState.value.filter.copy(datePreset = null, from = null, to = null)
     )
 
-    /** Se llama desde el LaunchedEffect por fila de EventsScreen -- mismo mecanismo que geocodifica. */
+    /** Se llama desde el LaunchedEffect por fila de EventsScreen: pide la dirección de la fila. */
     fun onEventRowVisible(eventId: Int, position: GeoPoint?) {
-        minVisibleEventId = minVisibleEventId?.let { minOf(it, eventId) } ?: eventId
-        scheduleMarkSeen()
         if (position != null) resolveAddress(eventId, position)
     }
 
-    private fun scheduleMarkSeen() {
-        markSeenJob?.cancel()
-        markSeenJob = viewModelScope.launch {
-            delay(MARK_SEEN_DEBOUNCE_MS)
-            minVisibleEventId?.let { seenEventsStore.markSeen(it) }
+    /**
+     * El comienzo de la bandeja está a la vista (ver EventsScreen): todo queda visto, como en iOS
+     * (EventsViewModel.onInboxTopShown). Antes se guardaba la fila más baja en pantalla, y por eso
+     * el punto de no vistas casi nunca se apagaba. Con búsqueda o filtros no cuenta: esa lista no es
+     * la bandeja.
+     */
+    fun onInboxTopShown() {
+        val newestId = _uiState.value.inboxNewestId ?: return
+        viewModelScope.launch { seenEventsStore.markSeen(newestId) }
+    }
+
+    /** Deslizar hacia abajo para actualizar: la bandeja o la búsqueda vuelven a la página 1. */
+    fun onRefresh() {
+        val state = _uiState.value
+        if (state.isRefreshing || state.isLoading) return
+        if (state.isFiltering) {
+            searchJob?.cancel()
+            loadMoreSearchJob?.cancel()
+            _uiState.update { it.copy(isRefreshing = true) }
+            searchJob = viewModelScope.launch {
+                try { runSearch() } finally { _uiState.update { it.copy(isRefreshing = false) } }
+            }
+        } else {
+            loadFirstPage(isRefresh = true)
         }
     }
 
-    private fun loadFirstPage() {
+    // isRefresh: la lista ya está a la vista y la carga la indica el gesto, no el spinner central.
+    private fun loadFirstPage(isRefresh: Boolean = false) {
         inboxPage = 1
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null, isOffline = false) }
+            _uiState.update {
+                if (isRefresh) it.copy(isRefreshing = true) else it.copy(isLoading = true, error = null, isOffline = false)
+            }
             when (val result = eventsRepository.loadPage(inboxPage)) {
-                is ApiResult.Success -> _uiState.update { it.copy(isLoading = false, inboxHasMore = result.data) }
+                is ApiResult.Success -> _uiState.update {
+                    it.copy(isLoading = false, isRefreshing = false, error = null, isOffline = false, inboxHasMore = result.data)
+                }
                 is ApiResult.Error -> _uiState.update {
                     val hasCache = it.cachedEvents.isNotEmpty()
-                    it.copy(isLoading = false, error = if (hasCache) null else result.error, isOffline = hasCache)
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        error = if (hasCache) null else result.error,
+                        isOffline = hasCache
+                    )
                 }
             }
         }
