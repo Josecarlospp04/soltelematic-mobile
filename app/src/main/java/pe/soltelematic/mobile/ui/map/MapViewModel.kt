@@ -9,13 +9,13 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pe.soltelematic.mobile.core.navigation.MapFocusRequestBus
 import pe.soltelematic.mobile.core.network.RealtimePoller
 import pe.soltelematic.mobile.core.network.SocketRealtimeClient
 import pe.soltelematic.mobile.core.network.UnseenEventsPoller
-import pe.soltelematic.mobile.core.result.ApiError
 import pe.soltelematic.mobile.core.result.ApiResult
 import pe.soltelematic.mobile.core.storage.UserPreferencesDataStore
 import pe.soltelematic.mobile.domain.model.Asset
@@ -54,7 +54,8 @@ class MapViewModel(
 
     // Se piden una sola vez por apertura de mapa (no en cada ciclo de polling): geocercas cambian
     // rara vez. El flag evita repetir la llamada cada vez que el interruptor pasa a "on".
-    private var geofencesRequested = false
+    private val geofenceSync = GeofenceSync(geofencesRepository)
+    private var geofencesJob: Job? = null
 
     // Encuadre automático UNA SOLA VEZ, cuando lleguen las primeras posiciones -- nunca en cada
     // ciclo de polling (cada 7s), o la cámara se movería sola mientras el usuario mira el mapa.
@@ -105,9 +106,11 @@ class MapViewModel(
             // Colecciona el Flow en vez de leerlo una vez con .first(): si el día de mañana el
             // interruptor también vive en un panel de ajustes, este ViewModel se mantiene
             // sincronizado sin código adicional -- no depende de ser la única fuente de escritura.
-            userPreferences.showGeofences.collect { enabled ->
+            // distinctUntilChanged: el DataStore vuelve a emitir con cualquier otra preferencia, y
+            // cada emisión en true pediría la lista otra vez (ver loadGeofences).
+            userPreferences.showGeofences.distinctUntilChanged().collect { enabled ->
                 _uiState.update { it.copy(showGeofences = enabled) }
-                if (enabled) loadGeofencesIfNeeded()
+                if (enabled) loadGeofences()
             }
         }
         viewModelScope.launch {
@@ -169,15 +172,15 @@ class MapViewModel(
         _autoFitCamera.emit(positions)
     }
 
-    private fun loadGeofencesIfNeeded() {
-        if (geofencesRequested) return
-        geofencesRequested = true
-        viewModelScope.launch {
-            when (val result = geofencesRepository.getGeofences()) {
-                is ApiResult.Success -> _uiState.update { it.copy(geofences = result.data) }
-                // Contexto, no información crítica: un fallo acá no degrada el mapa (ver plan).
-                is ApiResult.Error -> Unit
-            }
+    // Cada vez que se enciende la capa o se abre la hoja de borrado (como iOS): así aparecen las
+    // creadas en la web, y si una vez falla, la siguiente se reintenta. Un fallo conserva las que
+    // había y no se avisa: son contexto, no información crítica.
+    private fun loadGeofences() {
+        geofencesJob?.cancel()
+        _uiState.update { it.copy(isLoadingGeofences = true) }
+        geofencesJob = viewModelScope.launch {
+            val received = geofenceSync.fetch()
+            _uiState.update { it.copy(isLoadingGeofences = false, geofences = received ?: it.geofences) }
         }
     }
 
@@ -450,7 +453,8 @@ class MapViewModel(
             val creation = state.geofenceCreation ?: return@update state
             if (creation.showForm) return@update state
             val updated = when (creation.type) {
-                GeofenceDrawType.POLYGON -> creation.copy(polygonVertices = creation.polygonVertices + point)
+                // Cerrado: ya no se agregan puntos (como iOS). Deshacer o Limpiar lo vuelven a abrir.
+                GeofenceDrawType.POLYGON -> creation.addingPolygonVertex(point)
                 // Siempre reemplaza (no solo si era null): permite recorregir el centro con otro
                 // toque antes de confirmar la forma.
                 GeofenceDrawType.CIRCLE -> creation.copy(circleCenter = point)
@@ -460,17 +464,25 @@ class MapViewModel(
         }
     }
 
+    /** Toque sobre el primer punto con 3 o más (ver GeofenceDraftPreview.closableVertex): cierra el polígono. */
+    fun onCloseGeofencePolygon() {
+        _uiState.update { state ->
+            val creation = state.geofenceCreation ?: return@update state
+            state.copy(geofenceCreation = creation.closingPolygon())
+        }
+    }
+
     fun onUndoLastGeofenceVertex() {
         _uiState.update { state ->
             val creation = state.geofenceCreation ?: return@update state
-            state.copy(geofenceCreation = creation.copy(polygonVertices = creation.polygonVertices.dropLast(1)))
+            state.copy(geofenceCreation = creation.undoingLastVertex())
         }
     }
 
     fun onClearGeofenceDraft() {
         _uiState.update { state ->
             val creation = state.geofenceCreation ?: return@update state
-            state.copy(geofenceCreation = creation.copy(polygonVertices = emptyList()))
+            state.copy(geofenceCreation = creation.clearingPolygon())
         }
     }
 
@@ -521,7 +533,7 @@ class MapViewModel(
 
         viewModelScope.launch {
             _uiState.update {
-                it.copy(geofenceCreation = it.geofenceCreation?.copy(isSaving = true, fieldErrors = emptyMap(), hasGeneralError = false))
+                it.copy(geofenceCreation = it.geofenceCreation?.copy(isSaving = true, fieldErrors = emptyMap(), hasGeneralError = false, serverErrorMessage = null))
             }
             val request = GeofenceCreateRequest(
                 name = creation.name,
@@ -531,7 +543,8 @@ class MapViewModel(
             )
             when (val result = geofencesRepository.createGeofence(request)) {
                 is ApiResult.Success -> {
-                    _uiState.update { it.copy(geofences = it.geofences + result.data, geofenceCreation = null) }
+                    // withGeofence: sin repetir el id si la lista ya la trajo (p. ej. una recarga de por medio).
+                    _uiState.update { it.copy(geofences = it.geofences.withGeofence(result.data), geofenceCreation = null) }
                     // Se enciende sola tras crear una geocerca, aunque el usuario la haya apagado
                     // antes: si no, el usuario crea algo y no ve nada. Nunca se toca al ENTRAR en
                     // modo dibujo (ver onStartGeofenceCreation) -- solo tras un guardado exitoso,
@@ -539,18 +552,30 @@ class MapViewModel(
                     userPreferences.setShowGeofences(true)
                     _geofenceCreateEvent.emit(GeofenceCreateEvent.Success)
                 }
-                is ApiResult.Error -> when (val error = result.error) {
-                    is ApiError.ValidationError -> _uiState.update {
-                        it.copy(geofenceCreation = it.geofenceCreation?.copy(isSaving = false, fieldErrors = error.fieldErrors))
-                    }
-                    else -> {
-                        _uiState.update {
-                            it.copy(geofenceCreation = it.geofenceCreation?.copy(isSaving = false, hasGeneralError = true))
-                        }
-                        _geofenceCreateEvent.emit(GeofenceCreateEvent.GeneralError)
-                    }
-                }
+                is ApiResult.Error -> onGeofenceSaveFailed(geofenceSaveFailure(result.error))
             }
+        }
+    }
+
+    // #13: los errores de los campos, bajo cada campo; el mensaje del servidor de un 422 que no es
+    // de un campo, en la hoja si sigue abierta (el Snackbar del mapa queda detrás de ella) y si no,
+    // sobre el mapa; el resto, el aviso genérico de siempre.
+    private suspend fun onGeofenceSaveFailed(failure: GeofenceSaveFailure) {
+        val formOpen = _uiState.value.geofenceCreation?.showForm == true
+        _uiState.update {
+            it.copy(
+                geofenceCreation = it.geofenceCreation?.copy(
+                    isSaving = false,
+                    fieldErrors = failure.fieldErrors,
+                    hasGeneralError = failure.showGenericError,
+                    serverErrorMessage = failure.serverMessage?.takeIf { formOpen }
+                )
+            )
+        }
+        when {
+            failure.serverMessage != null && !formOpen ->
+                _geofenceCreateEvent.emit(GeofenceCreateEvent.ServerMessage(failure.serverMessage))
+            failure.showGenericError -> _geofenceCreateEvent.emit(GeofenceCreateEvent.GeneralError)
         }
     }
 
@@ -558,10 +583,9 @@ class MapViewModel(
 
     fun onStartGeofenceDeletion() {
         onBottomSheetDismissed()
-        // Mismo fetch (una sola vez, guardado por geofencesRequested) que dispara el interruptor
-        // de visibilidad -- si el usuario nunca lo encendió, MapUiState.geofences seguiría vacío
-        // y la hoja mostraría "sin geocercas" aunque sí existan en el servidor.
-        loadGeofencesIfNeeded()
+        // Se vuelve a pedir cada vez que se abre (como iOS): aparecen las creadas o borradas en la
+        // web, y si el interruptor nunca se encendió, la hoja no queda en "sin geocercas".
+        loadGeofences()
         _uiState.update { it.copy(geofenceDeletion = GeofenceDeletionState()) }
     }
 
@@ -586,8 +610,9 @@ class MapViewModel(
             it.copy(geofenceDeletion = it.geofenceDeletion?.copy(pendingDeleteId = null, deletingId = id))
         }
         viewModelScope.launch {
-            when (val result = geofencesRepository.deleteGeofence(id)) {
-                is ApiResult.Success -> {
+            // #14: un 404 también la quita (ya no existe, p. ej. borrada en la web), ver GeofenceSync.
+            when (geofenceSync.delete(id)) {
+                true -> {
                     _uiState.update { state ->
                         val remaining = state.geofences.filterNot { it.id == id }
                         state.copy(
@@ -599,7 +624,7 @@ class MapViewModel(
                     }
                     _geofenceDeleteEvent.emit(GeofenceDeleteEvent.Success)
                 }
-                is ApiResult.Error -> {
+                false -> {
                     _uiState.update { it.copy(geofenceDeletion = it.geofenceDeletion?.copy(deletingId = null)) }
                     _geofenceDeleteEvent.emit(GeofenceDeleteEvent.Error)
                 }

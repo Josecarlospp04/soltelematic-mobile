@@ -144,6 +144,7 @@ fun MapScreen(
             val message = when (event) {
                 GeofenceCreateEvent.Success -> geofenceCreatedMessage
                 GeofenceCreateEvent.GeneralError -> geofenceErrorMessage
+                is GeofenceCreateEvent.ServerMessage -> event.message
             }
             coroutineScope.launch { snackbarHostState.showSnackbar(message) }
         }
@@ -304,13 +305,14 @@ fun MapScreen(
             mapType = uiState.mapType,
             draft = geofenceCreation?.let { creation ->
                 when (creation.type) {
-                    GeofenceDrawType.POLYGON -> GeofenceDraftPreview.Polygon(creation.polygonVertices)
+                    GeofenceDrawType.POLYGON -> GeofenceDraftPreview.Polygon(creation.polygonVertices, creation.polygonClosed)
                     GeofenceDrawType.CIRCLE -> GeofenceDraftPreview.Circle(creation.circleCenter, creation.circleRadiusMeters)
                     null -> null
                 }
             },
             tail = tailData,
-            onCameraGesture = viewModel::onCameraGesture
+            onCameraGesture = viewModel::onCameraGesture,
+            onDraftClose = viewModel::onCloseGeofencePolygon
         )
 
         // El mapa dibuja a pantalla completa (enableEdgeToEdge en MainActivity), pero estos
@@ -440,6 +442,7 @@ fun MapScreen(
     uiState.geofenceDeletion?.let { deletion ->
         GeofenceDeleteSheet(
             geofences = uiState.geofences,
+            isLoading = uiState.isLoadingGeofences,
             deletion = deletion,
             onDeleteRequested = viewModel::onGeofenceDeleteRequested,
             onDeleteConfirmed = viewModel::onGeofenceDeleteConfirmed,

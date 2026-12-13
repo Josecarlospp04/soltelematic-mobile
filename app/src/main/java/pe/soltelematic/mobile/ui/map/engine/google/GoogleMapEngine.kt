@@ -2,6 +2,16 @@ package pe.soltelematic.mobile.ui.map.engine.google
 
 import android.graphics.Color as AndroidColor
 import android.os.SystemClock
+import kotlin.math.ceil
+import com.google.maps.android.compose.MarkerState
+import com.google.maps.android.compose.Marker
+import com.google.android.gms.maps.model.BitmapDescriptorFactory
+import com.google.android.gms.maps.model.BitmapDescriptor
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.key
+import android.graphics.Paint
+import android.graphics.Canvas
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -72,6 +82,20 @@ private val INACTIVE_GEOFENCE_STROKE_PATTERN: List<PatternItem> = listOf(Dash(20
 // toque siguiente rompería el flujo de "cada tap agrega un vértice".
 private const val DRAFT_VERTEX_RADIUS_METERS = 3.0
 
+// Polígono en dibujo, como iOS (GeofenceDraftLayer), para que se lea en Satélite y en Normal: línea
+// gruesa con borde blanco, un punto en cada vértice (el primero más grande y relleno, porque ahí se
+// cierra), el cierre previsto punteado del último al primero y, cerrado, contorno continuo con relleno.
+// En dp: iOS los da en puntos.
+private val DRAFT_LINE_WIDTH = 4.dp
+private val DRAFT_UNDERLAY_WIDTH = 6.dp // 1 dp de borde blanco a cada lado
+private val DRAFT_VERTEX_DIAMETER = 13.dp
+private val DRAFT_VERTEX_BORDER = 2.5.dp
+private val DRAFT_FIRST_VERTEX_DIAMETER = 18.dp
+private val DRAFT_FIRST_VERTEX_BORDER = 3.dp
+private val DRAFT_CLOSE_TOUCH_RADIUS = 22.dp // alrededor del primer punto, en pantalla
+private val DRAFT_CLOSING_DASH = 8.dp
+private val DRAFT_CLOSING_GAP = 6.dp
+
 // Metros por grado de latitud, constante en toda la Tierra (a diferencia de longitud, que
 // depende de la latitud -- ver approxFootprintMeters). Suficiente para una estimación de tamaño,
 // no para geometría real: solo se usa para decidir qué geocerca dibujar encima de cuál.
@@ -132,7 +156,8 @@ class GoogleMapEngine(private val iconCache: MarkerIconCache) : MapEngine {
         mapType: MapType,
         draft: GeofenceDraftPreview?,
         tail: MapTailData?,
-        onCameraGesture: () -> Unit
+        onCameraGesture: () -> Unit,
+        onDraftClose: () -> Unit
     ) {
         // Casteo seguro: el único MapCameraController que existe hoy es el que devuelve
         // rememberCameraController() de esta misma clase.
@@ -173,6 +198,9 @@ class GoogleMapEngine(private val iconCache: MarkerIconCache) : MapEngine {
         // hoja mueve la cámara sin que nadie toque, y eso no puede contar como gesto aunque el SDK
         // lo etiquete así.
         val currentOnCameraGesture by rememberUpdatedState(onCameraGesture)
+        // El MarkerManager se crea una sola vez: lee el borrador y el callback vigentes al tocar.
+        val currentDraft by rememberUpdatedState(draft)
+        val currentOnDraftClose by rememberUpdatedState(onDraftClose)
         val touchTracker = remember { TouchTracker() }
         LaunchedEffect(googleController) {
             val state = googleController.cameraPositionState
@@ -218,7 +246,23 @@ class GoogleMapEngine(private val iconCache: MarkerIconCache) : MapEngine {
             // visible en newLatLngBounds (ver GoogleMapCameraController.fitAll), así que un
             // encuadre automático ya no deja marcadores debajo de la barra de búsqueda/chips/FABs.
             contentPadding = effectiveContentPadding,
-            onMapClick = { latLng -> onMapClick(latLng.toGeoPoint()) }
+            onMapClick = { latLng ->
+                // Un toque cerca del primer punto de un polígono abierto lo cierra (como iOS), en
+                // vez de agregar un punto encima del primero.
+                val closable = (draft as? GeofenceDraftPreview.Polygon)?.closableVertex
+                val projection = googleController.cameraPositionState.projection
+                val closeRadiusPx = with(density) { DRAFT_CLOSE_TOUCH_RADIUS.toPx() }
+                if (closable != null && projection != null) {
+                    val tap = projection.toScreenLocation(latLng)
+                    val first = projection.toScreenLocation(closable.toLatLng())
+                    val distance = hypot((tap.x - first.x).toDouble(), (tap.y - first.y).toDouble())
+                    if (distance <= closeRadiusPx) {
+                        onDraftClose()
+                        return@GoogleMap
+                    }
+                }
+                onMapClick(latLng.toGeoPoint())
+            }
         ) {
             // Los marcadores de unidad se dibujan siempre por encima de los overlays de suelo
             // (polígonos, círculos) sin importar el zIndex -- son capas distintas en el SDK de
@@ -249,22 +293,25 @@ class GoogleMapEngine(private val iconCache: MarkerIconCache) : MapEngine {
 
             MapEffect(markers) { googleMap ->
                 val manager = clusteringState.manager ?: run {
-                    val newManager = ClusterManager<AssetClusterItem>(context, googleMap)
+                    // El MarkerManager propio es el único listener de toques de marcadores que
+                    // sobrevive (ver MainMapMarkerManager): anillo y vértices del borrador se
+                    // atienden ahí, por tag.
+                    val newManager = ClusterManager<AssetClusterItem>(
+                        context,
+                        googleMap,
+                        MainMapMarkerManager(
+                            map = googleMap,
+                            // El anillo tapa la píldora de su unidad: tocarlo equivale a tocar esa
+                            // unidad (vuelve a enfocarla), nunca al comportamiento por defecto.
+                            onSelectionRingClick = { clusteringState.selectedId?.let(onMarkerClick) },
+                            onDraftVertexClick = { index ->
+                                if (draftVertexTapCloses(currentDraft, index)) currentOnDraftClose()
+                            }
+                        )
+                    )
                     val renderer = AssetClusterRenderer(context, googleMap, newManager, iconCache)
                     newManager.renderer = renderer
                     clusteringState.renderer = renderer
-                    // El anillo no está en ninguna colección del manager y MarkerOptions de este SDK no
-                    // permite marcarlo no clicable: sin este filtro su toque caería al comportamiento
-                    // por defecto de Google (centrar la cámara, info window). Se consume y, como tapa
-                    // la píldora de su unidad, equivale a tocar esa unidad (vuelve a enfocarla).
-                    googleMap.setOnMarkerClickListener { marker ->
-                        if (marker == clusteringState.selectionRing) {
-                            clusteringState.selectedId?.let(onMarkerClick)
-                            true
-                        } else {
-                            newManager.onMarkerClick(marker)
-                        }
-                    }
                     // El anillo comparte posición con el marcador que el renderer acaba de colocar,
                     // no solo con el dato: nunca se separan aunque el renderer lo ubique distinto.
                     renderer.onItemMarkerPlaced = { item, marker ->
@@ -334,7 +381,7 @@ class GoogleMapEngine(private val iconCache: MarkerIconCache) : MapEngine {
                             .anchor(0.5f, 0.5f)
                             .zIndex(1f)
                             .flat(true)
-                    )
+                    )?.apply { tag = SelectionRingTag }
                 }
             }
         }
@@ -411,30 +458,49 @@ private fun Geofence.Draw() {
 /**
  * Vista previa de la geocerca en construcción (ver MapScreen). Color fijo (previewColor, el color
  * real se elige recién en el formulario final) y siempre por encima de las geocercas reales (sin
- * zIndex negativo) -- es lo que el usuario está tocando en este momento. Puntos no clicables, ver
- * DRAFT_VERTEX_RADIUS_METERS.
+ * zIndex negativo) -- es lo que el usuario está tocando en este momento. El polígono se dibuja como
+ * iOS (ver DRAFT_LINE_WIDTH); el círculo sigue igual, con su centro no clicable (ver
+ * DRAFT_VERTEX_RADIUS_METERS).
  */
 @Composable
 @GoogleMapComposable
 private fun GeofenceDraftPreview.Draw(previewColor: Color) {
     when (this) {
         is GeofenceDraftPreview.Polygon -> {
-            vertices.forEach { vertex ->
-                Circle(
-                    center = vertex.toLatLng(),
-                    radius = DRAFT_VERTEX_RADIUS_METERS,
+            val density = LocalDensity.current
+            val points = vertices.map { it.toLatLng() }
+            if (closed) {
+                Polygon(
+                    points = points,
                     clickable = false,
-                    fillColor = previewColor,
-                    strokeColor = previewColor
+                    fillColor = previewColor.copy(alpha = GEOFENCE_FILL_ALPHA_ACTIVE),
+                    strokeColor = Color.Transparent,
+                    strokeWidth = 0f,
+                    zIndex = 1f
                 )
             }
-            if (vertices.size >= 2) {
-                Polyline(
-                    points = vertices.map { it.toLatLng() },
-                    clickable = false,
-                    color = previewColor,
-                    width = GEOFENCE_STROKE_WIDTH_PX
-                )
+            if (points.size >= 2) {
+                DraftLine(points = if (closed) points + points.first() else points, color = previewColor, pattern = null)
+            }
+            if (closableVertex != null) {
+                val pattern = with(density) { listOf(Dash(DRAFT_CLOSING_DASH.toPx()), Gap(DRAFT_CLOSING_GAP.toPx())) }
+                DraftLine(points = listOf(points.last(), points.first()), color = previewColor, pattern = pattern)
+            }
+            points.forEachIndexed { index, point ->
+                key(index) {
+                    val isFirst = index == 0
+                    val state = remember(point) { MarkerState(position = point) }
+                    Marker(
+                        state = state,
+                        icon = rememberDraftVertexIcon(first = isFirst, color = previewColor),
+                        anchor = Offset(0.5f, 0.5f),
+                        zIndex = if (isFirst) 4f else 3f,
+                        // El toque no llega a onMapClick ni a un onClick de aquí: lo atiende
+                        // MainMapMarkerManager por este tag. El primero cierra el polígono si se
+                        // puede; los demás no hacen nada, en vez de agregar un punto encima de otro.
+                        tag = DraftVertexTag(index)
+                    )
+                }
             }
         }
         is GeofenceDraftPreview.Circle -> {
@@ -456,6 +522,49 @@ private fun GeofenceDraftPreview.Draw(previewColor: Color) {
                 )
             }
         }
+    }
+}
+
+/** Borde blanco debajo y línea de color encima, ambos con el mismo patrón (null = continua). */
+@Composable
+@GoogleMapComposable
+private fun DraftLine(points: List<LatLng>, color: Color, pattern: List<PatternItem>?) {
+    val density = LocalDensity.current
+    Polyline(
+        points = points,
+        clickable = false,
+        color = Color.White,
+        width = with(density) { DRAFT_UNDERLAY_WIDTH.toPx() },
+        pattern = pattern,
+        zIndex = 2f
+    )
+    Polyline(
+        points = points,
+        clickable = false,
+        color = color,
+        width = with(density) { DRAFT_LINE_WIDTH.toPx() },
+        pattern = pattern,
+        zIndex = 3f
+    )
+}
+
+/** Punto de un vértice: blanco con borde de color; el primero, más grande, de color con borde blanco. */
+@Composable
+private fun rememberDraftVertexIcon(first: Boolean, color: Color): BitmapDescriptor {
+    val density = LocalDensity.current
+    return remember(first, color, density) {
+        val diameterPx = with(density) { (if (first) DRAFT_FIRST_VERTEX_DIAMETER else DRAFT_VERTEX_DIAMETER).toPx() }
+        val borderPx = with(density) { (if (first) DRAFT_FIRST_VERTEX_BORDER else DRAFT_VERTEX_BORDER).toPx() }
+        val size = ceil(diameterPx).toInt()
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val radius = size / 2f
+        paint.color = if (first) AndroidColor.WHITE else color.toArgb()
+        canvas.drawCircle(radius, radius, radius, paint)
+        paint.color = if (first) color.toArgb() else AndroidColor.WHITE
+        canvas.drawCircle(radius, radius, radius - borderPx, paint)
+        BitmapDescriptorFactory.fromBitmap(bitmap)
     }
 }
 

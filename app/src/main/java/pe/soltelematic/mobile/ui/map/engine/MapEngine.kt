@@ -76,7 +76,11 @@ interface MapCameraController {
  * GoogleMapEngine).
  */
 sealed interface GeofenceDraftPreview {
-    data class Polygon(val vertices: List<GeoPoint>) : GeofenceDraftPreview
+    /** closed: cerrado tocando el primer punto (como iOS); se dibuja con relleno y contorno continuo. */
+    data class Polygon(val vertices: List<GeoPoint>, val closed: Boolean = false) : GeofenceDraftPreview {
+        /** Primer punto, si un toque sobre él cerraría el polígono: 3 o más puntos y aún abierto. */
+        val closableVertex: GeoPoint? get() = if (!closed && vertices.size >= 3) vertices.first() else null
+    }
     data class Circle(val center: GeoPoint?, val radiusMeters: Double) : GeofenceDraftPreview
 }
 
@@ -127,6 +131,9 @@ interface MapEngine {
         // El usuario empezó a mover la cámara con un gesto (arrastrar, pellizcar, rotar, inclinar).
         // Las animaciones propias de la app (frame/centerOn/followTo/fitAll) NO lo disparan. Una
         // vez por gesto, no por frame. Sin valor por defecto, mismo motivo que draft.
-        onCameraGesture: () -> Unit
+        onCameraGesture: () -> Unit,
+        // Toque sobre el primer punto de un polígono abierto (draft.closableVertex): lo cierra en
+        // vez de agregar un punto. Sin valor por defecto, mismo motivo que draft.
+        onDraftClose: () -> Unit
     )
 }

@@ -60,6 +60,8 @@ private const val FALLBACK_GEOFENCE_COLOR = "#9E9E9E" // mismo gris neutro que M
 @Composable
 fun GeofenceDeleteSheet(
     geofences: List<Geofence>,
+    // Se vuelve a pedir la lista al abrir la hoja: mientras llega la primera vez, indicador y no "sin geocercas".
+    isLoading: Boolean,
     deletion: GeofenceDeletionState,
     onDeleteRequested: (Int) -> Unit,
     onDeleteConfirmed: () -> Unit,
@@ -81,7 +83,14 @@ fun GeofenceDeleteSheet(
                     modifier = Modifier.padding(horizontal = SoltelematicSpacing.lg, vertical = SoltelematicSpacing.sm)
                 )
             }
-            if (geofences.isEmpty()) {
+            if (geofences.isEmpty() && isLoading) {
+                item {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxWidth().padding(SoltelematicSpacing.xl)
+                    ) { CircularProgressIndicator(color = MaterialTheme.colorScheme.primary) }
+                }
+            } else if (geofences.isEmpty()) {
                 item { GeofenceDeleteEmptyState() }
             } else {
                 items(geofences, key = { it.id }) { geofence ->

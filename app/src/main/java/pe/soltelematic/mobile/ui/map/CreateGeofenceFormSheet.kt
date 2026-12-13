@@ -132,6 +132,10 @@ fun CreateGeofenceFormSheet(
                 shape = SoltelematicShapes.extraSmall,
                 modifier = Modifier.fillMaxWidth().heightIn(min = SoltelematicMinTouchTarget)
             )
+            // #13: 422 que no es de un campo del formulario (p. ej. de los puntos): el mensaje del servidor.
+            state.serverErrorMessage?.let { message ->
+                Text(text = message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
             Button(
                 onClick = onSave,
                 enabled = state.name.isNotBlank() && !state.isSaving,

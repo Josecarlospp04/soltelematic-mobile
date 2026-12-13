@@ -27,6 +27,8 @@ data class MapUiState(
     val isRefreshing: Boolean = false,
     val unseenEventsCount: Int = 0,
     val geofences: List<Geofence> = emptyList(),
+    // Pidiendo la lista (ver GeofenceSync): la hoja de borrado muestra un indicador si aún no hay ninguna.
+    val isLoadingGeofences: Boolean = false,
     // Reflejo de UserPreferencesDataStore.showGeofences, apagado por defecto (ver MapViewModel).
     val showGeofences: Boolean = false,
     // Reflejo de UserPreferencesDataStore.mapType, NORMAL por defecto (ver MapViewModel). Solo
@@ -78,7 +80,10 @@ enum class GeofenceDrawType { POLYGON, CIRCLE }
  */
 data class GeofenceCreationState(
     val type: GeofenceDrawType? = null,
+    // Sin repetir el primero al final: es lo que se envía al servidor (ver toFormParams).
     val polygonVertices: List<GeoPoint> = emptyList(),
+    // Cerrado tocando el primer punto (como iOS): ya no se agregan puntos. No cambia lo que se envía.
+    val polygonClosed: Boolean = false,
     val circleCenter: GeoPoint? = null,
     val circleRadiusMeters: Double = GeofenceRadiusRange.DEFAULT_METERS,
     val showForm: Boolean = false,
@@ -87,7 +92,9 @@ data class GeofenceCreationState(
     val speedLimitInput: String = "",
     val isSaving: Boolean = false,
     val fieldErrors: Map<String, List<String>> = emptyMap(),
-    val hasGeneralError: Boolean = false
+    val hasGeneralError: Boolean = false,
+    // 422 que no es de un campo del formulario (p. ej. de los puntos): el mensaje del servidor, en la hoja.
+    val serverErrorMessage: String? = null
 ) {
     val canConfirmShape: Boolean
         get() = when (type) {
@@ -95,6 +102,19 @@ data class GeofenceCreationState(
             GeofenceDrawType.CIRCLE -> circleCenter != null && circleRadiusMeters > 0
             null -> false
         }
+
+    /** Toque en el mapa con polígono: un punto más, salvo que ya esté cerrado (como iOS). */
+    fun addingPolygonVertex(point: GeoPoint): GeofenceCreationState =
+        if (polygonClosed) this else copy(polygonVertices = polygonVertices + point)
+
+    /** Toque sobre el primer punto (ver GeofenceDraftPreview.closableVertex): cierra con 3 o más. */
+    fun closingPolygon(): GeofenceCreationState =
+        if (showForm || type != GeofenceDrawType.POLYGON || polygonVertices.size < 3) this else copy(polygonClosed = true)
+
+    /** Deshacer y Limpiar vuelven a abrir el polígono. */
+    fun undoingLastVertex(): GeofenceCreationState = copy(polygonVertices = polygonVertices.dropLast(1), polygonClosed = false)
+
+    fun clearingPolygon(): GeofenceCreationState = copy(polygonVertices = emptyList(), polygonClosed = false)
 }
 
 /**
@@ -105,11 +125,13 @@ data class GeofenceCreationState(
 sealed class GeofenceCreateEvent {
     data object Success : GeofenceCreateEvent()
     data object GeneralError : GeofenceCreateEvent()
+    /** Mensaje del servidor (422) cuando la hoja ya se cerró mientras guardaba; con la hoja abierta va en ella. */
+    data class ServerMessage(val message: String) : GeofenceCreateEvent()
 }
 
 /**
- * Estado de la hoja de borrado -- la lista misma vive en MapUiState.geofences (sin refetch, ver
- * GeofenceDeleteSheet), esto solo trackea qué fila tiene el diálogo de confirmación abierto y
+ * Estado de la hoja de borrado -- la lista misma vive en MapUiState.geofences (se vuelve a pedir
+ * al abrir la hoja, ver GeofenceSync), esto solo trackea qué fila tiene el diálogo de confirmación abierto y
  * cuál tiene el DELETE en curso. Nunca hay más de un borrado en vuelo a la vez.
  */
 data class GeofenceDeletionState(

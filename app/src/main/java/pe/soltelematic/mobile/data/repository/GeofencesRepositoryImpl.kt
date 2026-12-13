@@ -30,7 +30,8 @@ class GeofencesRepositoryImpl(
             }
         } while (cursor != null)
 
-        return ApiResult.Success(allDtos.mapNotNull { it.toDomain() })
+        // Sin repetidos por id: con el cursor, una geocerca creada entre página y página puede venir dos veces.
+        return ApiResult.Success(allDtos.mapNotNull { it.toDomain() }.distinctBy { it.id })
     }
 
     override suspend fun createGeofence(request: GeofenceCreateRequest): ApiResult<Geofence> =
