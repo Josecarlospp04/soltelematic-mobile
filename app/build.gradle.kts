@@ -17,6 +17,11 @@ val localProperties = Properties().apply {
 }
 val soltelematicBaseUrl: String = localProperties.getProperty("SOLTELEMATIC_BASE_URL", "")
 val mapsApiKey: String = localProperties.getProperty("MAPS_API_KEY", "")
+// Clave opcional solo para debug: la de MAPS_API_KEY puede estar restringida a la firma de release
+// (p. ej. la del cliente), y entonces el mapa sale en blanco en builds debug firmadas con la
+// keystore de debug local. Si MAPS_API_KEY_DEBUG falta o está vacía, debug cae en MAPS_API_KEY.
+val mapsApiKeyDebug: String = localProperties.getProperty("MAPS_API_KEY_DEBUG", "")
+    .ifBlank { mapsApiKey }
 
 // Firma de release, también desde local.properties (nunca versionada): igual que MAPS_API_KEY,
 // si estas 4 propiedades faltan (clon nuevo sin keystore propio) el build type release simplemente
@@ -48,9 +53,6 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "BASE_URL", "\"$soltelematicBaseUrl\"")
-        // Leída aquí en vez de con buildConfigField porque el manifiesto la necesita como
-        // meta-data (com.google.android.geo.API_KEY), no como constante de Kotlin.
-        manifestPlaceholders["mapsApiKey"] = mapsApiKey
     }
 
     signingConfigs {
@@ -65,7 +67,15 @@ android {
     }
 
     buildTypes {
+        // La clave de Maps va como manifestPlaceholder (y no con buildConfigField) porque el
+        // manifiesto la necesita como meta-data (com.google.android.geo.API_KEY), no como
+        // constante de Kotlin. Se asigna por build type: debug puede usar MAPS_API_KEY_DEBUG;
+        // release usa SIEMPRE MAPS_API_KEY.
+        debug {
+            manifestPlaceholders["mapsApiKey"] = mapsApiKeyDebug
+        }
         release {
+            manifestPlaceholders["mapsApiKey"] = mapsApiKey
             // Sin minificar a propósito: el código fuente ya es público en este mismo repo, así
             // que R8 no aporta ninguna protección real (ofuscar no oculta nada que no esté ya en
             // GitHub) -- el único beneficio real sería reducir el tamaño del APK, a cambio de

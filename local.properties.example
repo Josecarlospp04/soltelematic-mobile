@@ -1,0 +1,13 @@
+# Copia este archivo como local.properties (nunca se versiona) y rellena tus valores.
+# sdk.dir lo genera Android Studio automáticamente.
+
+# Debe terminar en "/" e incluir el prefijo /api/app/clientlite/
+SOLTELEMATIC_BASE_URL=http://tu-servidor/api/app/clientlite/
+
+# API key de Google Maps (SDK for Android). La usa SIEMPRE el build release.
+MAPS_API_KEY=tu-api-key-de-google-maps
+
+# Opcional: API key de Google Maps solo para builds debug. Útil cuando MAPS_API_KEY está
+# restringida a la firma de release (p. ej. la del cliente) y el mapa sale en blanco en debug.
+# Restríngela al SHA-1 de tu keystore de debug. Si la dejas vacía, debug usa MAPS_API_KEY.
+MAPS_API_KEY_DEBUG=

@@ -51,6 +51,10 @@ SOLTELEMATIC_BASE_URL=http://tu-servidor/api/app/clientlite/
 
 # Tu propia API key de Google Maps (SDK for Android)
 MAPS_API_KEY=tu-api-key-de-google-maps
+
+# Opcional: clave solo para builds debug (si MAPS_API_KEY está restringida a la firma de release).
+# Vacía o ausente = debug usa MAPS_API_KEY. Release usa siempre MAPS_API_KEY.
+MAPS_API_KEY_DEBUG=
 ```
 
 Luego:
