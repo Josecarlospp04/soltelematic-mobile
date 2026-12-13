@@ -1,10 +1,19 @@
 package pe.soltelematic.mobile.data.repository
 
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import okhttp3.ResponseBody
 import pe.soltelematic.mobile.core.network.ApiCallExecutor
+import pe.soltelematic.mobile.core.network.ErrorEnvelopeDto
 import pe.soltelematic.mobile.core.result.ApiError
 import pe.soltelematic.mobile.core.result.ApiResult
+import pe.soltelematic.mobile.core.storage.REPORT_MAX_AGE_MS
+import pe.soltelematic.mobile.core.storage.ReportFileName
 import pe.soltelematic.mobile.core.storage.ReportFileStore
+import pe.soltelematic.mobile.core.storage.ReportFileValidator
 import pe.soltelematic.mobile.data.mapper.toDomain
 import pe.soltelematic.mobile.data.mapper.toDto
 import pe.soltelematic.mobile.data.remote.api.ReportsApi
@@ -15,13 +24,11 @@ import pe.soltelematic.mobile.domain.repository.ReportsRepository
 import retrofit2.HttpException
 import retrofit2.Response
 
-// filename*=UTF-8''… o filename="…" -- ambas variantes de Content-Disposition, con o sin comillas.
-private val CONTENT_DISPOSITION_FILENAME = Regex("filename\\*?=(?:UTF-8'')?\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
-
 class ReportsRepositoryImpl(
     private val api: ReportsApi,
     private val apiCallExecutor: ApiCallExecutor,
-    private val reportFileStore: ReportFileStore
+    private val reportFileStore: ReportFileStore,
+    private val json: Json
 ) : ReportsRepository {
 
     override suspend fun getReportTypes(): ApiResult<List<ReportType>> =
@@ -52,25 +59,62 @@ class ReportsRepositoryImpl(
             is ApiResult.Error -> result
         }
 
-    private suspend fun Response<ResponseBody>.toGeneratedReport(request: ReportGenerateRequest): ApiResult<GeneratedReport> {
-        val responseBody = body() ?: return ApiResult.Error(ApiError.Unknown("Respuesta de informe vacía"))
-        val fileName = resolveFileName(request)
-        val file = reportFileStore.save(responseBody, fileName)
-        return ApiResult.Success(GeneratedReport(fileName = fileName, filePath = file.absolutePath))
+    override suspend fun removeExpiredReports() {
+        reportFileStore.removeFilesOlderThan(REPORT_MAX_AGE_MS)
     }
 
-    private fun Response<ResponseBody>.resolveFileName(request: ReportGenerateRequest): String =
-        headers()["Content-Disposition"]
-            ?.let { CONTENT_DISPOSITION_FILENAME.find(it) }
-            ?.groupValues?.get(1)
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: request.toFallbackFileName()
+    private suspend fun Response<ResponseBody>.toGeneratedReport(request: ReportGenerateRequest): ApiResult<GeneratedReport> {
+        val responseBody = body() ?: return ApiResult.Error(ApiError.Unknown("Respuesta de informe vacía"))
+        return try {
+            // Fuera de Main: mirar el comienzo y leer un posible error es leer de la red (@Streaming).
+            val notAFile = withContext(Dispatchers.IO) {
+                val source = responseBody.source()
+                source.request(ReportFileValidator.PREFIX_BYTES.toLong())
+                val prefixSize = minOf(ReportFileValidator.PREFIX_BYTES.toLong(), source.buffer.size)
+                val prefix = source.buffer.copy().readByteArray(prefixSize)
+                if (ReportFileValidator.isExpected(prefix, request.format, headers()["Content-Type"])) {
+                    null
+                } else {
+                    responseBody.use {
+                        source.request(MAX_ERROR_BODY_BYTES)
+                        val raw = source.buffer.readUtf8(minOf(MAX_ERROR_BODY_BYTES, source.buffer.size))
+                        reportNotAFileError(raw, request.format, json)
+                    }
+                }
+            }
+            if (notAFile != null) return ApiResult.Error(notAFile)
+
+            reportFileStore.removeFilesOlderThan(REPORT_MAX_AGE_MS)
+            val fileName = ReportFileName.resolve(headers()["Content-Disposition"], request)
+            val file = reportFileStore.save(responseBody.byteStream(), fileName)
+            // El nombre real (con el sufijo _N si hizo falta), no el pedido.
+            ApiResult.Success(GeneratedReport(fileName = file.name, filePath = file.absolutePath))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            // Corte de red a mitad de la descarga o fallo de disco: error, nunca un archivo a medias.
+            responseBody.close()
+            ApiResult.Error(ApiError.Unknown(e.message))
+        }
+    }
 }
 
-// Por id de tipo, no por nombre: el nombre viene traducido del servidor (ver ReportType) y puede
-// traer espacios/acentos/símbolos -- sanear eso para un nombre de archivo es más complejidad de la
-// que amerita un fallback, el id ya identifica el informe sin ambigüedad. format coincide con la
-// extensión real (html/xlsx/pdf), no hace falta una tabla de conversión.
-private fun ReportGenerateRequest.toFallbackFileName(): String =
-    "informe_${typeId}_${dateFrom}_$dateTo.$format"
+// Un sobre de error ocupa poco: no se lee más que esto aunque el cuerpo equivocado sea enorme.
+private const val MAX_ERROR_BODY_BYTES = 64L * 1024
+
+/**
+ * Respuesta 200 que no es el archivo pedido (mejora (d) de iOS). Si es el sobre de error JSON de
+ * clientlite, se muestra el mensaje del servidor: los errores por campo como un 422, y si solo trae
+ * `message`, también como ValidationError para que ReportsViewModel lo muestre tal cual (es la única
+ * variante cuyo texto enseña el formulario). Sin nada legible, error genérico.
+ */
+internal fun reportNotAFileError(raw: String, format: String, json: Json): ApiError {
+    val envelope = runCatching { json.decodeFromString(ErrorEnvelopeDto.serializer(), raw) }.getOrNull()
+    val errors = envelope?.errors?.takeIf { fields -> fields.values.any { it.isNotEmpty() } }
+    val message = envelope?.message?.takeIf { it.isNotBlank() }
+    return when {
+        errors != null -> ApiError.ValidationError(errors)
+        message != null -> ApiError.ValidationError(mapOf("message" to listOf(message)))
+        else -> ApiError.Unknown("La respuesta no es un archivo $format")
+    }
+}

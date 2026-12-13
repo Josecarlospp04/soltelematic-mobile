@@ -36,6 +36,9 @@ class ReportsViewModel(
     val uiState: StateFlow<ReportsUiState> = _uiState.asStateFlow()
 
     init {
+        // Al abrir Informes, como iOS: los descargados hace más de 7 días ya no se pueden abrir desde
+        // la app y solo ocupan espacio.
+        viewModelScope.launch { reportsRepository.removeExpiredReports() }
         loadReportTypes()
         viewModelScope.launch {
             assetRepository.observeAssets().collect { assets ->

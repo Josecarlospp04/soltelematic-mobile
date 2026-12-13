@@ -22,4 +22,7 @@ interface ReportsRepository {
      * Uri compartible con FileProvider es cosa de quien llame (ver core/storage/reportFileUri).
      */
     suspend fun generateReport(request: ReportGenerateRequest): ApiResult<GeneratedReport>
+
+    /** Borra los informes descargados hace más de 7 días (al abrir Informes; también antes de guardar uno). */
+    suspend fun removeExpiredReports()
 }

@@ -37,7 +37,7 @@ data class ReportGenerateRequest(
  * repositorio: mantiene el dominio libre de tipos de Android (android.net.Uri necesita Context).
  *
  * fileName es el sugerido por el servidor (header Content-Disposition) si vino, o uno armado por
- * la app con el id del tipo y las fechas si no (ver ReportsRepositoryImpl.toFallbackFileName).
+ * la app con el id del tipo y las fechas si no (ver core/storage/ReportFileName).
  */
 data class GeneratedReport(
     val fileName: String,

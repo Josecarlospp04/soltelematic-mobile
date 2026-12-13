@@ -32,5 +32,5 @@ val repositoryModule = module {
     // plataforma web en Cuenta, ver core/network/ServerRootUrl.kt) y se inyecta ya resuelto.
     single<SharingRepository> { SharingRepositoryImpl(get(), get(), serverRootUrl(BuildConfig.BASE_URL)) }
     // REPORTS: mismo qualifier del ReportsApi con timeout más alto, declarado en NetworkModule.kt.
-    single<ReportsRepository> { ReportsRepositoryImpl(get(REPORTS), get(), get()) }
+    single<ReportsRepository> { ReportsRepositoryImpl(get(REPORTS), get(), get(), get()) }
 }
