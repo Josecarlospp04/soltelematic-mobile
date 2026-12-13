@@ -212,6 +212,9 @@
     <string name="history_summary_open_charts">Gráficos</string>
     <string name="history_empty_title">Sin viajes este día</string>
     <string name="history_empty_message">La unidad no registró movimiento el %1$s.</string>
+    <string name="history_empty_title_range">Sin viajes en estas fechas</string>
+    <string name="history_empty_message_range">La unidad no registró movimiento del %1$s al %2$s.</string>
+    <string name="history_route_truncated">El mapa no muestra el final del recorrido: tiene demasiados puntos. Elige menos días para verlo completo; la lista sí está completa.</string>
     <string name="history_empty_action">Elegir otra fecha</string>
     <string name="history_error_title">No pudimos cargar el historial</string>
     <string name="history_error_message">El servidor no respondió. Revisa tu conexión e inténtalo otra vez.</string>

@@ -13,6 +13,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -29,6 +30,7 @@ import com.google.android.gms.maps.model.LatLng
 import com.google.maps.android.PolyUtil
 import com.google.maps.android.compose.CameraMoveStartedReason
 import com.google.maps.android.compose.GoogleMap
+import com.google.maps.android.compose.MapEffect
 import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapType as GoogleMapType
 import com.google.maps.android.compose.MapUiSettings
@@ -55,7 +57,7 @@ private const val DEFAULT_POLYLINE_COLOR = "#757575" // gris neutro: positions.c
 // Un recorrido largo trae miles de posiciones (verificado con datos reales: 31,132 puntos en 7
 // días de una sola unidad) -- ver investigación de la corrección post-2B. Dibujar un Polyline
 // nativo por cada par de puntos crashea la app (OutOfMemoryError dentro de addPolyline, cada
-// llamada es su propia transacción Binder). toRenderablePolylineRuns() ataca esto en dos capas:
+// llamada es su propia transacción Binder). toRenderableRuns() ataca esto en dos capas:
 // agrupar por color consecutivo (sin pérdida) + Douglas-Peucker (con pérdida geométrica, acotada).
 //
 // BASE conservador a propósito: en cuadras urbanas angostas, un tolerance alto puede "cortar
@@ -63,8 +65,9 @@ private const val DEFAULT_POLYLINE_COLOR = "#757575" // gris neutro: positions.c
 // trazado real de calles en Tarapoto antes de fijar este valor (ver notas de verificación).
 // ESCALATED es la red de seguridad: si el presupuesto de puntos (MAX_TOTAL_POLYLINE_POINTS) no
 // alcanza ni con BASE, se re-simplifica una vez más agresivo antes de, como último recurso,
-// truncar runs completos -- el mapa puede quedar incompleto, la app nunca debe volver a crashear
-// por esto sin importar cuántos días abarque el rango elegido (hasta 31, ver HistoryDateRange).
+// truncar runs completos -- el mapa puede quedar incompleto (la pantalla lo avisa, ver
+// onRouteTruncated), la app nunca debe volver a crashear por esto sin importar cuántos días abarque
+// el rango elegido (hasta 31, ver HistoryDateRange). Ver toRenderableRuns (RoutePolylineRuns.kt).
 private const val BASE_SIMPLIFY_TOLERANCE_METERS = 3.0
 private const val ESCALATED_SIMPLIFY_TOLERANCE_METERS = 25.0
 private const val MAX_TOTAL_POLYLINE_POINTS = 6_000
@@ -126,7 +129,9 @@ class GoogleRouteMapEngine(private val imageLoader: ImageLoader) : RouteMapEngin
     override fun rememberCameraController(): MapCameraController {
         val cameraPositionState = rememberCameraPositionState()
         val scope = rememberCoroutineScope()
-        return GoogleMapCameraController(cameraPositionState, scope)
+        // remember: frame() necesita el googleMap que Content le asigna una sola vez (MapEffect), y
+        // HistoryContent se recompone con cada punto de la reproducción.
+        return remember(cameraPositionState, scope) { GoogleMapCameraController(cameraPositionState, scope) }
     }
 
     @Composable
@@ -141,7 +146,8 @@ class GoogleRouteMapEngine(private val imageLoader: ImageLoader) : RouteMapEngin
         playbackBearing: Float,
         unitIcon: AssetIcon?,
         onCameraGesture: () -> Unit,
-        mapType: MapType
+        mapType: MapType,
+        onRouteTruncated: (Boolean) -> Unit
     ) {
         // Casteo seguro: el único MapCameraController que existe hoy para este contrato es el
         // que devuelve rememberCameraController() de esta misma clase.
@@ -205,14 +211,20 @@ class GoogleRouteMapEngine(private val imageLoader: ImageLoader) : RouteMapEngin
         // lambda es un solo scope de recomposición, y playbackPoint (más abajo, para el marcador
         // de reproducción) cambia varias veces por segundo durante la reproducción. Sin este
         // remember, cada actualización del marcador volvía a correr Douglas-Peucker
-        // (toRenderablePolylineRuns) sobre TODO el recorrido -- el costo real detrás del jank
+        // (toRenderableRuns) sobre TODO el recorrido -- el costo real detrás del jank
         // medido a velocidades altas, no la cámara ni el propio marcador.
         val selectedPolyline = remember(polylines, selectedLegIndex) {
             polylines.firstOrNull { it.legIndex == selectedLegIndex }
         }
-        val renderableRuns = remember(polylines, selectedLegIndex) {
-            polylines.filter { it.legIndex != selectedLegIndex }.toRenderablePolylineRuns()
+        val renderable = remember(polylines, selectedLegIndex) {
+            polylines.filter { it.legIndex != selectedLegIndex }.toRenderableRuns(
+                budget = MAX_TOTAL_POLYLINE_POINTS,
+                tolerances = listOf(BASE_SIMPLIFY_TOLERANCE_METERS, ESCALATED_SIMPLIFY_TOLERANCE_METERS)
+            ) { points, tolerance -> PolyUtil.simplify(points.map { it.point.toLatLng() }, tolerance) }
         }
+        // El aviso de "recorrido recortado" lo pone la pantalla (#20).
+        val currentOnRouteTruncated by rememberUpdatedState(onRouteTruncated)
+        LaunchedEffect(renderable.truncated) { currentOnRouteTruncated(renderable.truncated) }
 
         GoogleMap(
             modifier = modifier,
@@ -235,7 +247,10 @@ class GoogleRouteMapEngine(private val imageLoader: ImageLoader) : RouteMapEngin
 
             // El resto del recorrido sí pasa por el presupuesto de puntos + simplify -- acá es
             // donde vivían los miles de Polyline que crasheaban la app.
-            renderableRuns.forEach { (colorHex, points) ->
+            // frame() (encuadre de un tramo con tope de zoom) necesita el mapa para leer su área visible.
+            MapEffect(Unit) { googleMap -> googleController.googleMap = googleMap }
+
+            renderable.runs.forEach { (colorHex, points) ->
                 Polyline(
                     points = points,
                     color = (colorHex ?: DEFAULT_POLYLINE_COLOR).toComposeColor(),
@@ -484,83 +499,20 @@ private fun buildBearingArrowBitmap(density: Float, diameterDp: Int, color: Int)
 private suspend fun loadUnitIconDescriptor(context: Context, imageLoader: ImageLoader, url: String, sizePx: Int): BitmapDescriptor? {
     val request = ImageRequest.Builder(context).data(url).allowHardware(false).build()
     val drawable = imageLoader.execute(request).drawable ?: return null
-    val bitmap = Bitmap.createScaledBitmap(drawable.toBitmap(), sizePx, sizePx, true)
+    val source = drawable.toBitmap()
+    // Dentro del cuadrado sin deformar, como iOS: los PNG suelen ser alargados (p. ej. 33 × 87) y
+    // forzarlos a cuadrado los aplastaba (#26).
+    val (width, height) = fitWithin(source.width, source.height, sizePx)
+    val bitmap = Bitmap.createScaledBitmap(source, width, height, true)
     return BitmapDescriptorFactory.fromBitmap(bitmap)
 }
 
-/**
- * Todo el recorrido no seleccionado, listo para dibujar: agrupado por color consecutivo y
- * simplificado, con presupuesto de puntos global (no por tramo -- lo que importa para memoria es
- * el total de objetos Polyline de la pantalla, no cuántos le tocan a cada viaje).
- *
- * Tres pasadas, cada una solo si la anterior no alcanzó el presupuesto:
- * 1. BASE_SIMPLIFY_TOLERANCE_METERS (conservador, ver nota arriba).
- * 2. ESCALATED_SIMPLIFY_TOLERANCE_METERS (más agresivo, para rangos largos con muchos puntos --
- *    p. ej. hasta 31 días de una unidad muy activa).
- * 3. Si ni así entra en el presupuesto (caso extremo, no visto con datos reales hasta hoy):
- *    truncar runs completos hasta caber. El mapa queda incompleto -- la lista de abajo (Bloque 3)
- *    sigue mostrando el día completo igual, esto solo recorta el dibujo del mapa -- pero la app
- *    nunca vuelve a crashear por esto.
- */
-private fun List<RoutePolyline>.toRenderablePolylineRuns(): List<Pair<String?, List<LatLng>>> {
-    val baseRuns = toColorRuns(BASE_SIMPLIFY_TOLERANCE_METERS)
-    if (baseRuns.sumOf { it.second.size } <= MAX_TOTAL_POLYLINE_POINTS) return baseRuns
-
-    val escalatedRuns = toColorRuns(ESCALATED_SIMPLIFY_TOLERANCE_METERS)
-    if (escalatedRuns.sumOf { it.second.size } <= MAX_TOTAL_POLYLINE_POINTS) return escalatedRuns
-
-    val truncated = mutableListOf<Pair<String?, List<LatLng>>>()
-    var budget = MAX_TOTAL_POLYLINE_POINTS
-    for (run in escalatedRuns) {
-        if (budget < 2) break
-        val (colorHex, points) = run
-        if (points.size <= budget) {
-            truncated.add(run)
-            budget -= points.size
-        } else {
-            truncated.add(colorHex to points.take(budget))
-            budget = 0
-        }
-    }
-    return truncated
-}
-
-private fun List<RoutePolyline>.toColorRuns(toleranceMeters: Double): List<Pair<String?, List<LatLng>>> =
-    flatMap { it.points.toSimplifiedColorRuns(toleranceMeters) }
-
-/**
- * Agrupa puntos consecutivos del mismo color (positions[].c) en tramos y simplifica la geometría
- * de cada uno con Douglas-Peucker (PolyUtil.simplify, de android-maps-utils -- ya dependencia del
- * proyecto), devolviendo un color + lista de LatLng por tramo, listo para un solo Polyline().
- *
- * Cada tramo nuevo (salvo el primero) arranca repitiendo el último punto del tramo anterior:
- * Douglas-Peucker siempre conserva los extremos de la lista que recibe, así que ese punto
- * compartido sobrevive la simplificación en ambos tramos y la línea no queda con un hueco visible
- * donde cambia el color. Un tramo que queda en menos de 2 puntos tras esto se descarta -- no es
- * geometría válida para un Polyline, y el punto ya quedó representado como extremo del tramo
- * vecino.
- */
-private fun List<RoutePoint>.toSimplifiedColorRuns(toleranceMeters: Double): List<Pair<String?, List<LatLng>>> {
-    if (size < 2) return emptyList()
-
-    val runs = mutableListOf<MutableList<RoutePoint>>()
-    for (point in this) {
-        val previousRun = runs.lastOrNull()
-        if (previousRun != null && previousRun.last().colorHex == point.colorHex) {
-            previousRun.add(point)
-        } else {
-            runs.add(mutableListOf<RoutePoint>().apply {
-                if (previousRun != null) add(previousRun.last())
-                add(point)
-            })
-        }
-    }
-
-    return runs.mapNotNull { run ->
-        if (run.size < 2) return@mapNotNull null
-        val simplified = PolyUtil.simplify(run.map { it.point.toLatLng() }, toleranceMeters)
-        run.first().colorHex to simplified
-    }
+/** Tamaño de [width] × [height] escalado para que su lado mayor mida [maxSide], sin deformarlo. */
+internal fun fitWithin(width: Int, height: Int, maxSide: Int): Pair<Int, Int> {
+    val longest = maxOf(width, height)
+    if (longest <= 0) return maxSide to maxSide
+    val scale = maxSide.toDouble() / longest
+    return maxOf(1, (width * scale).roundToInt()) to maxOf(1, (height * scale).roundToInt())
 }
 
 private fun GeoPoint.toLatLng(): LatLng = LatLng(lat, lng)

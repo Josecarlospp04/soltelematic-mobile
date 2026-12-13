@@ -23,6 +23,11 @@ data class HistoryUiState(
     // valor inicial mientras el DataStore emite el primero.
     val mapType: MapType = MapType.NORMAL,
     val selectedLegIndex: Int? = null,
+    // Suben con cada toque, también sobre el mismo tramo (como iOS): selectionRequestId mueve la
+    // cámara (#22) y suelta el seguimiento de la reproducción (#25); scrollRequestId, solo con los
+    // toques en el mapa, lleva la lista hasta la fila (#24).
+    val selectionRequestId: Int = 0,
+    val scrollRequestId: Int = 0,
     val addresses: Map<Int, AddressResolution> = emptyMap(),
     // Puntos GPS originales (sin simplificar, ver HistoryRouteMapMapper.toPlaybackPoints) de todos
     // los viajes del día, ya en memoria desde la misma respuesta de getRoute -- la reproducción no

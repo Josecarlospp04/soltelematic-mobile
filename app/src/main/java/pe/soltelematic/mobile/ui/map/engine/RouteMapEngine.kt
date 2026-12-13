@@ -85,6 +85,10 @@ interface RouteMapEngine {
         // mapa en vivo) -- ver HistoryUiState.mapType. Sin valor por defecto, mismo motivo que
         // playbackPoint arriba: un default acá no genera el bridge $default en un miembro
         // @Composable de interfaz.
-        mapType: MapType
+        mapType: MapType,
+        // true si el recorrido no cupo en el presupuesto de puntos del mapa ni simplificándolo y se
+        // dejó de dibujar el final (la lista sigue completa): la pantalla lo avisa. Sin valor por
+        // defecto, mismo motivo que playbackPoint.
+        onRouteTruncated: (Boolean) -> Unit
     )
 }

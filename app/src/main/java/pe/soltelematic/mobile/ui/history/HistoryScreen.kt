@@ -23,6 +23,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -154,16 +155,21 @@ fun HistoryScreen(
                 )
                 error != null -> HistoryErrorState(error = error, onRetry = viewModel::onRetry)
                 route != null && route.legs.isEmpty() -> HistoryEmptyState(
-                    dateText = uiState.dateRange.toDisplayText(),
+                    dateRange = uiState.dateRange,
                     onPickAnotherDate = { showDatePicker = true }
                 )
                 route != null -> HistoryContent(
                     route = route,
                     mapData = uiState.mapData,
                     selectedLegIndex = uiState.selectedLegIndex,
+                    selectionRequestId = uiState.selectionRequestId,
+                    scrollRequestId = uiState.scrollRequestId,
+                    showsDay = !uiState.dateRange.isSingleDay,
                     addresses = uiState.addresses,
                     onLegSelected = viewModel::onLegSelected,
+                    onMarkerClick = viewModel::onMarkerClicked,
                     onStopRowVisible = viewModel::onStopRowVisible,
+                    onStopRowHidden = viewModel::onStopRowHidden,
                     playbackPoints = uiState.playbackPoints,
                     playbackBearings = uiState.playbackBearings,
                     unitIcon = uiState.unitIcon,
@@ -218,7 +224,9 @@ private fun HistoryLoadingState(onCancel: () -> Unit) {
  * corto, una línea de explicación, máximo una acción.
  */
 @Composable
-private fun HistoryEmptyState(dateText: String, onPickAnotherDate: () -> Unit) {
+private fun HistoryEmptyState(dateRange: HistoryDateRange, onPickAnotherDate: () -> Unit) {
+    // Con varios días, "este día" no es cierto (#19, como iOS).
+    val singleDay = dateRange.isSingleDay
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(SoltelematicSpacing.sm),
@@ -231,12 +239,20 @@ private fun HistoryEmptyState(dateText: String, onPickAnotherDate: () -> Unit) {
             modifier = Modifier.size(EmptyStateIconSize)
         )
         Text(
-            text = stringResource(R.string.history_empty_title),
+            text = stringResource(if (singleDay) R.string.history_empty_title else R.string.history_empty_title_range),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
-            text = stringResource(R.string.history_empty_message, dateText),
+            text = if (singleDay) {
+                stringResource(R.string.history_empty_message, dateRange.toDisplayText())
+            } else {
+                stringResource(
+                    R.string.history_empty_message_range,
+                    HEADER_DATE_FORMAT.format(dateRange.from),
+                    HEADER_DATE_FORMAT.format(dateRange.to)
+                )
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -306,9 +322,14 @@ private fun HistoryContent(
     route: HistoryRoute,
     mapData: RouteMapData?,
     selectedLegIndex: Int?,
+    selectionRequestId: Int,
+    scrollRequestId: Int,
+    showsDay: Boolean,
     addresses: Map<Int, AddressResolution>,
     onLegSelected: (Int) -> Unit,
+    onMarkerClick: (Int) -> Unit,
     onStopRowVisible: (Int, GeoPoint) -> Unit,
+    onStopRowHidden: (Int) -> Unit,
     playbackPoints: List<HistoryPlaybackPoint>,
     playbackBearings: List<Float>,
     unitIcon: AssetIcon?,
@@ -345,41 +366,60 @@ private fun HistoryContent(
     }
 
     // Vínculo bidireccional: seleccionar un tramo (desde un marcador tocado o desde una fila de
-    // la lista, ambos llaman a onLegSelected) mueve la cámara -- a un punto+zoom si es una parada
-    // (ya alcanza para ver dónde se detuvo), o a los bounds del tramo completo si es un viaje (un
-    // solo punto no sirve para ver el recorrido, confirmado con el usuario). Ver CameraTarget.
-    LaunchedEffect(selectedLegIndex) {
+    // la lista) mueve la cámara -- a un punto+zoom si es una parada (ya alcanza para ver dónde se
+    // detuvo), o a los bounds del tramo completo si es un viaje (un solo punto no sirve para ver el
+    // recorrido, confirmado con el usuario). Ver CameraTarget.
+    // - Por selectionRequestId y no por selectedLegIndex: tocar otra vez el mismo tramo vuelve a
+    //   encuadrarlo aunque se haya movido el mapa (#22).
+    // - frame() y no fitAll(): con tope de zoom 16, un viaje de pocos metros no queda borroso (#23).
+    // - Elegir un tramo deja de seguir la flecha hasta el próximo "Reproducir" (#25); si no, el
+    //   siguiente punto se llevaría la cámara de vuelta.
+    LaunchedEffect(selectionRequestId) {
+        if (selectionRequestId == 0) return@LaunchedEffect
         val index = selectedLegIndex ?: return@LaunchedEffect
+        followPlaybackCamera = false
         when (val target = mapData?.cameraTargetFor(route, index)) {
             is CameraTarget.Point -> cameraController.centerOn(target.point)
-            is CameraTarget.Bounds -> cameraController.fitAll(target.points)
+            is CameraTarget.Bounds -> cameraController.frame(target.points)
             null -> Unit
         }
     }
 
+    // #20: el mapa avisa si tuvo que dejar de dibujar el final del recorrido.
+    var routeTruncated by remember { mutableStateOf(false) }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        routeMapEngine.Content(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.45f),
-            cameraController = cameraController,
-            polylines = mapData?.polylines ?: emptyList(),
-            markers = mapData?.markers ?: emptyList(),
-            selectedLegIndex = selectedLegIndex,
-            onMarkerClick = onLegSelected,
-            playbackPoint = playbackPoints.getOrNull(playback.currentIndex)?.position?.point,
-            playbackBearing = playbackBearings.getOrNull(playback.currentIndex) ?: 0f,
-            unitIcon = unitIcon,
-            onCameraGesture = { followPlaybackCamera = false },
-            mapType = mapType
-        )
+                .weight(0.45f)
+        ) {
+            routeMapEngine.Content(
+                modifier = Modifier.fillMaxSize(),
+                cameraController = cameraController,
+                polylines = mapData?.polylines ?: emptyList(),
+                markers = mapData?.markers ?: emptyList(),
+                selectedLegIndex = selectedLegIndex,
+                onMarkerClick = onMarkerClick,
+                playbackPoint = playbackPoints.getOrNull(playback.currentIndex)?.position?.point,
+                playbackBearing = playbackBearings.getOrNull(playback.currentIndex) ?: 0f,
+                unitIcon = unitIcon,
+                onCameraGesture = { followPlaybackCamera = false },
+                mapType = mapType,
+                onRouteTruncated = { routeTruncated = it }
+            )
+            if (routeTruncated) RouteTruncatedNotice(modifier = Modifier.align(Alignment.TopCenter))
+        }
         HistoryTimeline(
             legs = route.legs,
             periodStats = route.periodStats,
             selectedLegIndex = selectedLegIndex,
+            scrollRequestId = scrollRequestId,
+            showsDay = showsDay,
             onLegClick = onLegSelected,
             addresses = addresses,
             onStopRowVisible = onStopRowVisible,
+            onStopRowHidden = onStopRowHidden,
             playbackPoints = playbackPoints,
             playback = playback,
             onPlayPauseClick = onPlayPauseClick,
@@ -389,6 +429,24 @@ private fun HistoryContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(0.55f)
+        )
+    }
+}
+
+@Composable
+private fun RouteTruncatedNotice(modifier: Modifier = Modifier) {
+    Surface(
+        shape = SoltelematicShapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        shadowElevation = 2.dp,
+        modifier = modifier.padding(SoltelematicSpacing.sm)
+    ) {
+        Text(
+            text = stringResource(R.string.history_route_truncated),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = SoltelematicSpacing.md, vertical = SoltelematicSpacing.sm)
         )
     }
 }

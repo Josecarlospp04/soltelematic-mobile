@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +35,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,12 +65,8 @@ import pe.soltelematic.mobile.ui.theme.SoltelematicMetricTypography
 import pe.soltelematic.mobile.ui.theme.SoltelematicMinTouchTarget
 import pe.soltelematic.mobile.ui.theme.SoltelematicShapes
 import pe.soltelematic.mobile.ui.theme.SoltelematicSpacing
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
-private val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 private val LegDotSize = 10.dp
 private val PlaybackHighlightBorderWidth = 1.5.dp
 
@@ -85,12 +84,18 @@ fun HistoryTimeline(
     legs: List<HistoryLeg>,
     periodStats: List<UnitStat>,
     selectedLegIndex: Int?,
+    // Sube con cada toque en un marcador del mapa: la lista va hasta su fila (#24).
+    scrollRequestId: Int,
+    // Rango de varios días: la hora sola no dice de qué día es el tramo ni el punto (#18).
+    showsDay: Boolean,
     onLegClick: (Int) -> Unit,
     addresses: Map<Int, AddressResolution>,
     // Se dispara desde un LaunchedEffect por fila -- Compose solo compone las filas visibles (+
     // un margen chico) de un LazyColumn, así que esto ES el mecanismo de "solo pedir cuando la
     // fila entra en pantalla": no hace falta rastrear scroll a mano.
     onStopRowVisible: (Int, GeoPoint) -> Unit,
+    // La fila salió de pantalla: su dirección, si aún esperaba turno, ya no se pide (#28).
+    onStopRowHidden: (Int) -> Unit,
     playbackPoints: List<HistoryPlaybackPoint>,
     playback: HistoryPlaybackState,
     onPlayPauseClick: () -> Unit,
@@ -104,9 +109,25 @@ fun HistoryTimeline(
     // legIndex del punto que se está reproduciendo ahora mismo -- null si no hay reproducción o
     // el índice cayó fuera de rango (no debería, currentIndex siempre se acota a playbackPoints).
     val playingLegIndex = playbackPoints.getOrNull(playback.currentIndex)?.legIndex
+    val hasPlaybackBar = playbackPoints.size >= 2
+    val listState = rememberLazyListState()
+
+    // Toque en un marcador: su fila queda centrada en la lista (como iOS). Los tramos van después
+    // del resumen y, si la hay, de la barra de reproducción.
+    LaunchedEffect(scrollRequestId) {
+        if (scrollRequestId == 0) return@LaunchedEffect
+        val legIndex = selectedLegIndex ?: return@LaunchedEffect
+        val item = legListItemIndex(legIndex, hasPlaybackBar)
+        listState.animateScrollToItem(item)
+        val info = listState.layoutInfo
+        val row = info.visibleItemsInfo.firstOrNull { it.index == item } ?: return@LaunchedEffect
+        val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2
+        listState.animateScrollBy((row.offset + row.size / 2 - viewportCenter).toFloat())
+    }
 
     LazyColumn(
         modifier = modifier,
+        state = listState,
         contentPadding = PaddingValues(vertical = SoltelematicSpacing.sm, horizontal = SoltelematicSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(SoltelematicSpacing.sm)
     ) {
@@ -120,9 +141,10 @@ fun HistoryTimeline(
             )
         }
 
-        if (playbackPoints.size >= 2) {
+        if (hasPlaybackBar) {
             item {
                 HistoryPlaybackBar(
+                    showsDay = showsDay,
                     currentPoint = playbackPoints.getOrNull(playback.currentIndex),
                     pointIndex = playback.currentIndex,
                     totalPoints = playbackPoints.size,
@@ -138,12 +160,16 @@ fun HistoryTimeline(
         itemsIndexed(legs) { index, leg ->
             if (leg is HistoryStopLeg) {
                 val point = leg.start.point
-                LaunchedEffect(index, point) {
+                // El LazyColumn compone solo las filas visibles (+ un margen): entrar = visible,
+                // salir de composición = fuera de pantalla.
+                DisposableEffect(index, point) {
                     if (point != null) onStopRowVisible(index, point)
+                    onDispose { onStopRowHidden(index) }
                 }
             }
             HistoryLegRow(
                 leg = leg,
+                showsDay = showsDay,
                 selected = index == selectedLegIndex,
                 // Un tramo no se resalta dos veces con criterios distintos: la selección manual
                 // (fila tocada o marcador tocado) tiene prioridad visual sobre el resaltado de
@@ -320,6 +346,7 @@ private fun ExtraStatsSection(stats: List<UnitStat>, onOpenParameterCharts: () -
  */
 @Composable
 private fun HistoryPlaybackBar(
+    showsDay: Boolean,
     currentPoint: HistoryPlaybackPoint?,
     pointIndex: Int,
     totalPoints: Int,
@@ -352,7 +379,7 @@ private fun HistoryPlaybackBar(
                     color = LocalSoltelematicColors.current.inkFaint
                 )
                 Text(
-                    text = currentPoint?.position?.time.toTimeText(),
+                    text = historyPositionTimeText(currentPoint?.position?.time, showsDay),
                     style = SoltelematicMetricTypography.small,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -442,6 +469,7 @@ private fun HistoryPlaybackPoint?.speedDisplayText(): String {
 @Composable
 private fun HistoryLegRow(
     leg: HistoryLeg,
+    showsDay: Boolean,
     selected: Boolean,
     // true mientras el marcador de reproducción recorre este tramo (ver HistoryTimeline.playingLegIndex)
     // -- un borde primary, no un relleno, para no competir visualmente con el fondo sólido de selected.
@@ -482,7 +510,7 @@ private fun HistoryLegRow(
                 // claro si es el inicio, el fin o parte de la duración (confirmado con el
                 // usuario). start/end.time vienen ambos del servidor por tramo, no se calculan.
                 Text(
-                    text = leg.intervalText(),
+                    text = historyIntervalText(leg.start.time, leg.end.time, showsDay),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -522,13 +550,12 @@ private fun LegDot(leg: HistoryLeg) {
     Box(modifier = Modifier.size(LegDotSize).background(color, CircleShape))
 }
 
-/**
- * "HH:mm – HH:mm" tal cual lo manda el servidor por tramo (start/end.time de HistoryEndpoint) --
- * nunca se calcula sumando la duración al inicio, porque el propio tramo ya trae su hora de fin
- * real. "--:--" solo si el servidor no manda ese lado en particular (no debería pasar en la
- * práctica), nunca un valor inventado.
- */
-private fun HistoryLeg.intervalText(): String = "${start.time.toTimeText()} – ${end.time.toTimeText()}"
+// El intervalo del tramo ("HH:mm – HH:mm", con el día en rangos de varios días) es
+// historyIntervalText (HistoryTimeText.kt): horas tal cual las manda el servidor por tramo, nunca
+// calculadas sumando la duración al inicio; "--:--" solo si falta ese lado.
+
+/** Posición en el LazyColumn de la fila del tramo [legIndex]: después del resumen y de la barra de reproducción. */
+internal fun legListItemIndex(legIndex: Int, hasPlaybackBar: Boolean): Int = legIndex + 1 + if (hasPlaybackBar) 1 else 0
 
 // Reutiliza los strings de dirección de la ficha (Sprint 2A): mismo significado ahí y acá.
 // resolution null = todavía no entró en pantalla (LaunchedEffect no ha corrido) -- se muestra
@@ -561,5 +588,3 @@ private fun HistoryLeg.displayTitle(): String = when (this) {
     is HistoryStopLeg -> stringResource(R.string.history_leg_stop_title)
     is HistoryDriveLeg -> stringResource(R.string.history_leg_drive_title)
 }
-
-private fun Instant?.toTimeText(): String = this?.let { TIME_FORMAT.format(it) } ?: "--:--"

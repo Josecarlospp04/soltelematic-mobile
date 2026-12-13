@@ -117,7 +117,9 @@ fun EventMapScreen(
                 playbackBearing = 0f,
                 unitIcon = null,
                 onCameraGesture = {},
-                mapType = uiState.mapType
+                mapType = uiState.mapType,
+                // Sin recorrido (polylines vacío): nunca se recorta.
+                onRouteTruncated = {}
             )
 
             if (event != null) {

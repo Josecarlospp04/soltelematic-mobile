@@ -48,10 +48,16 @@ class HistoryViewModel(
     private val _uiState = MutableStateFlow(HistoryUiState())
     val uiState: StateFlow<HistoryUiState> = _uiState.asStateFlow()
 
-    // Caché de direcciones por coordenada exacta: vive mientras viva este ViewModel (una entrada
-    // a Historial = una instancia nueva, ver ViewModelModule), "dentro de la sesión" de esta
-    // visita a la pantalla -- no persiste entre unidades ni entre reaperturas.
-    private val addressCache = mutableMapOf<GeoPoint, String?>()
+    // Direcciones de las paradas visibles (#28): como mucho 4 a la vez y descartando las de filas
+    // que salen de pantalla antes de su turno. Su caché por coordenada vive mientras viva este
+    // ViewModel (una entrada a Historial = una instancia nueva, ver ViewModelModule) -- no persiste
+    // entre unidades ni entre reaperturas.
+    private val addressQueue = StopAddressQueue(viewModelScope) { point ->
+        when (val result = assetDetailRepository.getAddress(point.lat, point.lng)) {
+            is ApiResult.Success -> result.data
+            is ApiResult.Error -> null
+        }
+    }
 
     private var loadJob: Job? = null
     private var playbackJob: Job? = null
@@ -79,6 +85,9 @@ class HistoryViewModel(
 
     init {
         loadRoute()
+        viewModelScope.launch {
+            addressQueue.addresses.collect { addresses -> _uiState.update { it.copy(addresses = addresses) } }
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(lifecycleObserver)
         // Espejo de la preferencia global (compartida con MapScreen): el historial solo observa,
         // nunca escribe -- ver HistoryUiState.mapType.
@@ -111,13 +120,21 @@ class HistoryViewModel(
         _uiState.update { it.copy(isLoading = false) }
     }
 
+    /** Fila o marcador: también sobre el mismo tramo, la cámara vuelve a encuadrarlo (#22). */
     fun onLegSelected(legIndex: Int) {
-        _uiState.update { it.copy(selectedLegIndex = legIndex) }
+        _uiState.update { it.copy(selectedLegIndex = legIndex, selectionRequestId = it.selectionRequestId + 1) }
+    }
+
+    /** Marcador del mapa: además la lista va hasta su fila (#24). */
+    fun onMarkerClicked(legIndex: Int) {
+        onLegSelected(legIndex)
+        _uiState.update { it.copy(scrollRequestId = it.scrollRequestId + 1) }
     }
 
     /** Hoy / Ayer / 7 días: rango ya resuelto, solo hace falta recargar con él. */
     fun onDateRangeSelected(range: HistoryDateRange) {
         pausePlayback()
+        addressQueue.reset()
         _uiState.update {
             it.copy(
                 dateRange = range,
@@ -225,29 +242,13 @@ class HistoryViewModel(
     }
 
     /**
-     * Se llama cuando una fila de parada entra en composición en HistoryTimeline (LaunchedEffect
-     * por fila) -- nunca de una vez al abrir la pantalla. Un día con 20 paradas no dispara 20
-     * peticiones si el usuario no llega a desplazarse hasta todas.
+     * Una fila de parada entró en composición en HistoryTimeline (el LazyColumn solo compone las
+     * visibles) -- nunca todas de una vez al abrir la pantalla.
      */
-    fun onStopRowVisible(legIndex: Int, point: GeoPoint) {
-        if (_uiState.value.addresses.containsKey(legIndex)) return // ya pedida o resuelta para esta fila
+    fun onStopRowVisible(legIndex: Int, point: GeoPoint) = addressQueue.onRowVisible(legIndex, point)
 
-        if (addressCache.containsKey(point)) {
-            val cached = addressCache.getValue(point)
-            _uiState.update { it.copy(addresses = it.addresses + (legIndex to AddressResolution.Resolved(cached))) }
-            return
-        }
-
-        _uiState.update { it.copy(addresses = it.addresses + (legIndex to AddressResolution.Loading)) }
-        viewModelScope.launch {
-            val resolved = when (val result = assetDetailRepository.getAddress(point.lat, point.lng)) {
-                is ApiResult.Success -> result.data
-                is ApiResult.Error -> null
-            }
-            addressCache[point] = resolved
-            _uiState.update { it.copy(addresses = it.addresses + (legIndex to AddressResolution.Resolved(resolved))) }
-        }
-    }
+    /** Salió de pantalla: si aún no le tocaba, su dirección ya no se pide. */
+    fun onStopRowHidden(legIndex: Int) = addressQueue.onRowHidden(legIndex)
 
     private fun loadRoute() {
         pausePlayback() // defensivo: un reintento en vuelo no debe dejar un job corriendo contra playbackPoints de un route viejo

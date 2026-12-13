@@ -48,7 +48,8 @@ private fun HistoryRouteMapPreview() {
             playbackBearing = 0f,
             unitIcon = null,
             onCameraGesture = {},
-            mapType = MapType.NORMAL
+            mapType = MapType.NORMAL,
+            onRouteTruncated = {}
         )
     }
 }

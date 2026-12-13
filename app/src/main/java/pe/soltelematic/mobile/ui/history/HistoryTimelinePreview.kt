@@ -27,12 +27,15 @@ private fun HistoryTimelinePreview() {
                 UnitStat("speed_max", "Velocidad máxima", "29 kph")
             ),
             selectedLegIndex = 1,
+            scrollRequestId = 0,
+            showsDay = false,
             onLegClick = {},
             addresses = mapOf(
                 0 to AddressResolution.Resolved("Av. Los Próceres 123, Lima"),
                 2 to AddressResolution.Loading
             ),
             onStopRowVisible = { _, _ -> },
+            onStopRowHidden = {},
             playbackPoints = emptyList(),
             playback = HistoryPlaybackState(),
             onPlayPauseClick = {},
