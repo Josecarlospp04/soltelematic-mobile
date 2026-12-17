@@ -385,4 +385,11 @@
         <item quantity="one">%d unidad</item>
         <item quantity="other">%d unidades</item>
     </plurals>
+    <!-- Push de alertas: canal del sistema y resumen del grupo (core/push/AlertNotifier.kt) -->
+    <string name="push_channel_alerts_name">Alertas de unidades</string>
+    <string name="push_channel_alerts_description">Avisos de las alertas configuradas para tus unidades, también con la app cerrada.</string>
+    <plurals name="push_alerts_summary">
+        <item quantity="one">%d alerta nueva</item>
+        <item quantity="other">%d alertas nuevas</item>
+    </plurals>
 </resources>

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import pe.soltelematic.mobile.core.push.PushAlertBus
 import pe.soltelematic.mobile.core.result.ApiResult
 import pe.soltelematic.mobile.core.storage.SeenEventsStore
 import pe.soltelematic.mobile.domain.model.GeoPoint
@@ -28,7 +29,8 @@ class EventsViewModel(
     private val eventsRepository: EventsRepository,
     private val seenEventsStore: SeenEventsStore,
     private val assetDetailRepository: AssetDetailRepository,
-    private val assetRepository: AssetRepository
+    private val assetRepository: AssetRepository,
+    private val pushAlertBus: PushAlertBus
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(EventsUiState())
@@ -59,6 +61,10 @@ class EventsViewModel(
             // Una sola lectura, nunca más -- ver el comentario de EventsUiState.seenBaselineId.
             val baseline = seenEventsStore.lastSeenEventId.first()
             _uiState.update { it.copy(seenBaselineId = baseline) }
+        }
+        viewModelScope.launch {
+            // Alerta push con la lista abierta: se actualiza sola, como al deslizar hacia abajo.
+            pushAlertBus.arrivals.collect { onRefresh() }
         }
         loadFirstPage()
     }

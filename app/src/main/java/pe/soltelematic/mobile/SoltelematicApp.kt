@@ -4,6 +4,7 @@ import android.app.Application
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
 import org.koin.core.context.startKoin
+import pe.soltelematic.mobile.core.push.AlertNotifier
 import pe.soltelematic.mobile.core.push.PushSetup
 import pe.soltelematic.mobile.core.push.PushTokenRegistrar
 import pe.soltelematic.mobile.di.databaseModule
@@ -21,6 +22,9 @@ class SoltelematicApp : Application() {
         // Antes de Koin: el registrador del token consulta el FirebaseApp ya inicializado. Sin las
         // claves FIREBASE_* la app sigue igual, solo sin push (ver core/push/FirebaseConfig.kt).
         val pushEnabled = PushSetup.initialize(this)
+        // El canal debe existir antes de que llegue la primera alerta con la app cerrada (la dibuja
+        // el sistema en ese canal, ver AndroidManifest default_notification_channel_id).
+        if (pushEnabled) AlertNotifier.ensureChannel(this)
         val koinApplication = startKoin {
             if (BuildConfig.DEBUG) androidLogger()
             androidContext(this@SoltelematicApp)

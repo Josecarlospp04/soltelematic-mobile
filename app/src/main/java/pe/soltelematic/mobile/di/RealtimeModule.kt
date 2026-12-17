@@ -13,7 +13,7 @@ import pe.soltelematic.mobile.core.session.SessionCleaner
 val realtimeModule = module {
     single { RealtimePoller(get()) }
     single { SocketRealtimeClient(get()) }
-    single { UnseenEventsPoller(get(), get()) }
+    single { UnseenEventsPoller(get(), get(), get()) }
     // Cerrar sesión (AccountViewModel) y sesión expirada (SoltelematicNavHost) limpian por aquí.
     single {
         SessionCleaner(

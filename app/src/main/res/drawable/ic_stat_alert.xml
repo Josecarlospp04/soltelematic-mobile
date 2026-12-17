@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Icono pequeño de las notificaciones (monocromo: Android solo usa el canal alfa y lo tiñe con el
+  color de la notificación). Misma estrella que ic_launcher_foreground, recortada a su zona útil:
+  el viewport de 64 empieza en (22,26) del original de 108.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <group
+        android:translateX="-22"
+        android:translateY="-26">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M54,28 L60,43.608 L76.517,41 L66,54 L76.517,67 L60,64.392 L54,88 L48,64.392 L31.483,67 L42,54 L31.483,41 L48,43.608 Z M63,54 A9,9 0 1,0 45,54 A9,9 0 1,0 63,54 Z" />
+    </group>
+</vector>

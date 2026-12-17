@@ -12,8 +12,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import pe.soltelematic.mobile.core.push.PushAlertBus
 import pe.soltelematic.mobile.core.result.ApiResult
 import pe.soltelematic.mobile.core.session.SessionPoller
 import pe.soltelematic.mobile.core.storage.SeenEventsStore
@@ -31,7 +34,8 @@ private const val POLL_INTERVAL_MS = 30_000L
  */
 class UnseenEventsPoller(
     private val eventsRepository: EventsRepository,
-    private val seenEventsStore: SeenEventsStore
+    private val seenEventsStore: SeenEventsStore,
+    private val pushAlertBus: PushAlertBus
 ) : SessionPoller {
     private val _unseenCount = MutableStateFlow(0)
     val unseenCount: StateFlow<Int> = _unseenCount.asStateFlow()
@@ -67,15 +71,18 @@ class UnseenEventsPoller(
     // Cuando la marca de "visto" se mueve (al ver el comienzo de la bandeja, ver
     // EventsViewModel.onInboxTopShown) se vuelve a preguntar en seguida: sin esto el punto seguía
     // encendido hasta 30 s después de ver las alertas.
+    // Lo mismo al llegar una alerta push: el punto se enciende en seguida, sin esperar al ciclo.
     private suspend fun pollLoop() {
-        seenEventsStore.lastSeenEventId.distinctUntilChanged().collectLatest { sinceId ->
-            while (true) {
-                when (val result = eventsRepository.getUnseenCount(sinceId)) {
-                    is ApiResult.Success -> _unseenCount.value = result.data
-                    is ApiResult.Error -> Log.w(TAG, "getUnseenCount(sinceId=$sinceId) falló: ${result.error}")
+        val pushArrivals = pushAlertBus.arrivals.onStart { emit(Unit) }
+        combine(seenEventsStore.lastSeenEventId.distinctUntilChanged(), pushArrivals) { sinceId, _ -> sinceId }
+            .collectLatest { sinceId ->
+                while (true) {
+                    when (val result = eventsRepository.getUnseenCount(sinceId)) {
+                        is ApiResult.Success -> _unseenCount.value = result.data
+                        is ApiResult.Error -> Log.w(TAG, "getUnseenCount(sinceId=$sinceId) falló: ${result.error}")
+                    }
+                    delay(POLL_INTERVAL_MS)
                 }
-                delay(POLL_INTERVAL_MS)
             }
-        }
     }
 }

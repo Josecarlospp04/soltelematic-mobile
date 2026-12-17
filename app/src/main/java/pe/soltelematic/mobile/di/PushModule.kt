@@ -10,12 +10,14 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 import pe.soltelematic.mobile.core.push.PUSH_LOG_TAG
+import pe.soltelematic.mobile.core.push.PushAlertBus
 import pe.soltelematic.mobile.core.push.PushSetup
 import pe.soltelematic.mobile.core.push.PushTokenRegistrar
 import pe.soltelematic.mobile.core.storage.TokenStorage
 import kotlin.coroutines.resume
 
 val pushModule = module {
+    single { PushAlertBus() }
     single {
         val context = androidContext()
         PushTokenRegistrar(
