@@ -18,7 +18,7 @@ import pe.soltelematic.mobile.ui.units.UnitsViewModel
 import java.time.LocalDate
 
 val viewModelModule = module {
-    viewModel { LoginViewModel(get(), get(), get()) }
+    viewModel { LoginViewModel(get(), get(), get(), get()) }
     viewModel { ForgotPasswordViewModel(get()) }
     viewModel { MapViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { AccountViewModel(get(), get(), get(), get()) }

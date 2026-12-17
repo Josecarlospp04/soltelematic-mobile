@@ -57,6 +57,21 @@ MAPS_API_KEY=tu-api-key-de-google-maps
 MAPS_API_KEY_DEBUG=
 ```
 
+#### Push de alertas (Firebase)
+
+Las notificaciones push usan Firebase Cloud Messaging **sin `google-services.json` y sin el plugin `google-services`**: el archivo no se añade nunca al repositorio. La app inicializa Firebase con estos cuatro valores de `local.properties` (`BuildConfig`, igual que `MAPS_API_KEY`):
+
+```properties
+# App Android pe.soltelematic.mobile en el proyecto de Firebase del cliente
+# (consola de Firebase > Configuración del proyecto > General > Tus apps).
+FIREBASE_PROJECT_ID=id-del-proyecto      # project_id; el mismo de Configuraciones de FCM en el panel GPSWOX
+FIREBASE_SENDER_ID=numero-del-proyecto   # project_number
+FIREBASE_APP_ID=1:000000000000:android:0000000000000000   # mobilesdk_app_id
+FIREBASE_API_KEY=clave-de-la-app         # api_key.current_key
+```
+
+Si falta alguno, la app compila y funciona igual, con el push desactivado (lo avisa en el log con la etiqueta `SoltelematicPush`). Con sesión iniciada, la app registra el token del teléfono con `POST user/fcm_token` (`token` y `project_id`) al iniciar sesión, al abrirse y cuando Firebase lo renueva. El servidor necesita el **parche 13** y la configuración FCM del proyecto subida al panel (Admin → Configuraciones de FCM, Predeterminada): sin ella responde 422 y el token no se guarda (ver `server-patches/README.md`).
+
 Luego:
 
 ```

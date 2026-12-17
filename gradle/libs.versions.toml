@@ -23,6 +23,7 @@ biometric = "1.2.0-alpha05"
 mapsCompose = "6.4.1"
 mapsComposeUtils = "6.4.1"
 mapsUtils = "3.8.2"
+firebaseBom = "35.3.0"
 socketIo = "1.0.2"
 koin = "4.0.2"
 
@@ -67,6 +68,8 @@ coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coi
 maps-compose = { group = "com.google.maps.android", name = "maps-compose", version.ref = "mapsCompose" }
 maps-compose-utils = { group = "com.google.maps.android", name = "maps-compose-utils", version.ref = "mapsComposeUtils" }
 maps-utils = { group = "com.google.maps.android", name = "android-maps-utils", version.ref = "mapsUtils" }
+firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
+firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
 socket-io-client = { group = "io.socket", name = "socket.io-client", version.ref = "socketIo" }
 
 [plugins]

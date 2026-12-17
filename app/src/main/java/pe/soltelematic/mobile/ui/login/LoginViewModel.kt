@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pe.soltelematic.mobile.core.result.ApiError
+import pe.soltelematic.mobile.core.push.PushTokenRegistrar
 import pe.soltelematic.mobile.core.result.ApiResult
 import pe.soltelematic.mobile.core.storage.UserPreferencesDataStore
 import pe.soltelematic.mobile.domain.repository.AssetRepository
@@ -20,7 +21,8 @@ import pe.soltelematic.mobile.domain.repository.AuthRepository
 class LoginViewModel(
     private val authRepository: AuthRepository,
     private val userPreferences: UserPreferencesDataStore,
-    private val assetRepository: AssetRepository
+    private val assetRepository: AssetRepository,
+    private val pushTokenRegistrar: PushTokenRegistrar
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LoginUiState())
@@ -98,6 +100,9 @@ class LoginViewModel(
                     // El login ya dejó tokens válidos guardados; si /user falla igual
                     // dejamos pasar a Mapa, no tiene sentido bloquear por una llamada secundaria.
                     authRepository.getCurrentUser()
+                    // Token FCM de este teléfono para las alertas push: en segundo plano y sin
+                    // bloquear la navegación (si falla, se reintenta al abrir la app).
+                    pushTokenRegistrar.registerInBackground()
                     // Igual que getCurrentUser: si el refresh falla no bloqueamos la navegación.
                     // El mapa se abre con lo que ya haya en Room (o vacío) y se refresca solo.
                     assetRepository.refresh()

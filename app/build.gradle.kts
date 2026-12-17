@@ -17,6 +17,14 @@ val localProperties = Properties().apply {
 }
 val soltelematicBaseUrl: String = localProperties.getProperty("SOLTELEMATIC_BASE_URL", "")
 val mapsApiKey: String = localProperties.getProperty("MAPS_API_KEY", "")
+// Firebase (push de alertas) sin google-services.json ni el plugin google-services: los cuatro
+// valores de la app Android registrada en Firebase salen de local.properties, como MAPS_API_KEY, y
+// SoltelematicApp inicializa Firebase con ellos (ver core/push/FirebaseConfig.kt). Si falta alguno
+// la app compila y funciona igual, con el push desactivado.
+val firebaseProjectId: String = localProperties.getProperty("FIREBASE_PROJECT_ID", "")
+val firebaseSenderId: String = localProperties.getProperty("FIREBASE_SENDER_ID", "")
+val firebaseAppId: String = localProperties.getProperty("FIREBASE_APP_ID", "")
+val firebaseApiKey: String = localProperties.getProperty("FIREBASE_API_KEY", "")
 // Clave opcional solo para debug: la de MAPS_API_KEY puede estar restringida a la firma de release
 // (p. ej. la del cliente), y entonces el mapa sale en blanco en builds debug firmadas con la
 // keystore de debug local. Si MAPS_API_KEY_DEBUG falta o está vacía, debug cae en MAPS_API_KEY.
@@ -53,6 +61,10 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "BASE_URL", "\"$soltelematicBaseUrl\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$firebaseProjectId\"")
+        buildConfigField("String", "FIREBASE_SENDER_ID", "\"$firebaseSenderId\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"$firebaseAppId\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")
     }
 
     signingConfigs {
@@ -142,6 +154,8 @@ dependencies {
     implementation(libs.maps.compose)
     implementation(libs.maps.compose.utils)
     implementation(libs.maps.utils)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
     implementation(libs.socket.io.client)
     // Inyección de dependencias
     implementation(libs.koin.android)
