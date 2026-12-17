@@ -392,4 +392,20 @@
         <item quantity="one">%d alerta nueva</item>
         <item quantity="other">%d alertas nuevas</item>
     </plurals>
+    <!-- Push de alertas: Cuenta y permiso (Etapa 3) -->
+    <string name="account_notifications_section_title">Notificaciones</string>
+    <string name="account_notifications_label">Notificaciones de alertas</string>
+    <string name="account_notifications_on">Recibes las alertas de tus unidades, también con la app cerrada.</string>
+    <string name="account_notifications_off">Desactivadas. Este teléfono no recibirá las alertas.</string>
+    <string name="account_notifications_permission_needed">Falta el permiso para mostrar notificaciones.</string>
+    <string name="account_notifications_permission_denied">El permiso de notificaciones está denegado. Actívalo en los ajustes de la app.</string>
+    <string name="account_notifications_blocked_by_phone">Desactivadas en el teléfono.</string>
+    <string name="account_notifications_channel_blocked">"Alertas de unidades" está desactivado en el teléfono.</string>
+    <string name="account_notifications_open_settings">Abrir ajustes</string>
+    <string name="account_notifications_sound_title">Sonido y vibración</string>
+    <string name="account_notifications_sound_subtitle">Ajustes del canal "Alertas de unidades" en el teléfono</string>
+    <string name="push_permission_title">Notificaciones de alertas</string>
+    <string name="push_permission_message">Para avisarte de las alertas de tus unidades, también con la app cerrada, SOLTELEMATIC necesita permiso para mostrar notificaciones. Puedes cambiarlo cuando quieras en Cuenta.</string>
+    <string name="push_permission_continue">Continuar</string>
+    <string name="push_permission_not_now">Ahora no</string>
 </resources>

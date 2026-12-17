@@ -6,7 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,10 +40,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -52,10 +61,18 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.koin.androidx.compose.koinViewModel
 import pe.soltelematic.mobile.BuildConfig
 import pe.soltelematic.mobile.R
 import pe.soltelematic.mobile.core.network.serverRootUrl
+import pe.soltelematic.mobile.core.push.NotificationSystem
+import pe.soltelematic.mobile.core.push.PushSettingsController
+import pe.soltelematic.mobile.core.push.PushStatus
+import pe.soltelematic.mobile.ui.components.NotificationPermissionDialog
+import pe.soltelematic.mobile.ui.components.shouldShowNotificationRationale
 import pe.soltelematic.mobile.domain.model.VolumeUnit
 import pe.soltelematic.mobile.ui.theme.BrandLogo
 import pe.soltelematic.mobile.ui.theme.LocalSoltelematicColors
@@ -67,10 +84,8 @@ import pe.soltelematic.mobile.ui.theme.SoltelematicSpacing
 private val AvatarSize = 56.dp
 
 /**
- * Sprint 5, retematizado: perfil + "Acerca de" + salir. La sección NOTIFICACIONES del mockup no
- * se agrega -- hoy no existe NINGUNA preferencia de notificación en UserPreferencesDataStore (solo
- * lastEmail y showGeofences, que es del mapa, no de alertas), así que no hay nada que restylear
- * sin inventar (ver resumen de la tarea). Tampoco hay BrandConfig real que fetchear en ningún
+ * Sprint 5, retematizado: perfil + "Acerca de" + salir. La sección NOTIFICACIONES llega con el
+ * push de alertas (Etapa 3): interruptor, estado del teléfono y acceso al canal. Tampoco hay BrandConfig real que fetchear en ningún
  * lado de la app todavía -- "Acerca de" usa BrandLogo(brand = null), el mismo default de siempre.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,6 +99,50 @@ fun AccountScreen(
 
     LaunchedEffect(Unit) {
         viewModel.loggedOut.collect { onLoggedOut() }
+    }
+
+    val context = LocalContext.current
+    fun systemState() = NotificationSystem.read(context)
+    fun rationale() = context.shouldShowNotificationRationale()
+    var showPermissionDialog by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        viewModel.onNotificationPermissionResult(granted, systemState(), rationale())
+    }
+
+    // Al mostrarse y cada vez que se vuelve (p. ej. desde los ajustes del teléfono): el interruptor
+    // refleja lo que diga el teléfono en ese momento.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.onNotificationsCheck(systemState(), rationale())
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.pushFollowUp.collect { followUp ->
+            when (followUp) {
+                PushSettingsController.FollowUp.REQUEST_PERMISSION -> showPermissionDialog = true
+                PushSettingsController.FollowUp.OPEN_APP_SETTINGS ->
+                    openSettings(context, NotificationSystem.appDetailsSettingsIntent(context))
+                PushSettingsController.FollowUp.OPEN_NOTIFICATION_SETTINGS ->
+                    openSettings(context, NotificationSystem.appNotificationSettingsIntent(context))
+                PushSettingsController.FollowUp.OPEN_CHANNEL_SETTINGS ->
+                    openSettings(context, NotificationSystem.channelSettingsIntent(context))
+                PushSettingsController.FollowUp.NONE -> Unit
+            }
+        }
+    }
+
+    if (showPermissionDialog) {
+        NotificationPermissionDialog(
+            onContinue = {
+                showPermissionDialog = false
+                permissionLauncher.launch(NotificationSystem.POST_NOTIFICATIONS_PERMISSION)
+            },
+            onDismiss = { showPermissionDialog = false }
+        )
     }
 
     Scaffold(
@@ -103,10 +162,13 @@ fun AccountScreen(
             )
         }
     ) { innerPadding ->
+        // Desplazable desde que llegó la sección de notificaciones: en pantallas bajas ya no cabía
+        // todo, y el espacio flexible antes de "Acerca de" pasa a ser uno fijo.
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(SoltelematicSpacing.lg)
         ) {
             if (uiState.isLoading) {
@@ -122,11 +184,27 @@ fun AccountScreen(
                     showTail = uiState.showTail,
                     onShowTailChanged = viewModel::onShowTailChanged
                 )
+                uiState.pushStatus?.takeIf { it != PushStatus.UNAVAILABLE }?.let { status ->
+                    Spacer(modifier = Modifier.height(SoltelematicSpacing.xl))
+                    NotificationsSection(
+                        status = status,
+                        onToggle = { enabled -> viewModel.onNotificationsToggled(enabled, systemState(), rationale()) },
+                        onOpenSettings = {
+                            val intent = when (status) {
+                                PushStatus.PERMISSION_DENIED -> NotificationSystem.appDetailsSettingsIntent(context)
+                                PushStatus.CHANNEL_BLOCKED -> NotificationSystem.channelSettingsIntent(context)
+                                else -> NotificationSystem.appNotificationSettingsIntent(context)
+                            }
+                            openSettings(context, intent)
+                        },
+                        onOpenSound = { openSettings(context, NotificationSystem.channelSettingsIntent(context)) }
+                    )
+                }
                 Spacer(modifier = Modifier.height(SoltelematicSpacing.xl))
                 SupportSection()
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(SoltelematicSpacing.xxl))
 
             AboutSection()
             Spacer(modifier = Modifier.height(SoltelematicSpacing.lg))
@@ -248,6 +326,96 @@ private fun UnitsSection(
             Spacer(modifier = Modifier.width(SoltelematicSpacing.md))
             Switch(checked = showTail, onCheckedChange = null)
         }
+    }
+}
+
+/**
+ * Interruptor "Notificaciones de alertas" + estado del teléfono + "Sonido y vibración". El
+ * interruptor solo está encendido si de verdad llegan (PushStatus.ON); tocarlo en cualquier otro
+ * estado lo activa en Cuenta y lleva a lo que falte (permiso o ajustes del teléfono).
+ */
+@Composable
+private fun NotificationsSection(
+    status: PushStatus,
+    onToggle: (Boolean) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenSound: () -> Unit
+) {
+    val checked = status == PushStatus.ON
+    val description = when (status) {
+        PushStatus.ON -> R.string.account_notifications_on
+        PushStatus.OFF_BY_USER -> R.string.account_notifications_off
+        PushStatus.PERMISSION_NEEDED -> R.string.account_notifications_permission_needed
+        PushStatus.PERMISSION_DENIED -> R.string.account_notifications_permission_denied
+        PushStatus.BLOCKED_BY_PHONE -> R.string.account_notifications_blocked_by_phone
+        PushStatus.CHANNEL_BLOCKED -> R.string.account_notifications_channel_blocked
+        PushStatus.UNAVAILABLE -> R.string.account_notifications_off
+    }
+    val needsPhoneSettings = status == PushStatus.PERMISSION_DENIED ||
+        status == PushStatus.BLOCKED_BY_PHONE ||
+        status == PushStatus.CHANNEL_BLOCKED
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = stringResource(R.string.account_notifications_section_title).uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = LocalSoltelematicColors.current.inkFaint,
+            modifier = Modifier.padding(bottom = SoltelematicSpacing.sm)
+        )
+        // Toda la fila conmuta (toggleable), no solo el Switch: objetivo táctil completo.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = SoltelematicMinTouchTarget)
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onToggle)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.account_notifications_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(description),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (needsPhoneSettings || status == PushStatus.PERMISSION_NEEDED) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+            Spacer(modifier = Modifier.width(SoltelematicSpacing.md))
+            Switch(checked = checked, onCheckedChange = null)
+        }
+        if (needsPhoneSettings) {
+            TextButton(onClick = onOpenSettings, modifier = Modifier.heightIn(min = SoltelematicMinTouchTarget)) {
+                Text(stringResource(R.string.account_notifications_open_settings), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        SupportRow(
+            icon = Icons.Filled.NotificationsActive,
+            title = stringResource(R.string.account_notifications_sound_title),
+            subtitle = stringResource(R.string.account_notifications_sound_subtitle),
+            onClick = onOpenSound
+        )
+    }
+}
+
+/** Ajustes del sistema; si el fabricante no tiene esa pantalla, la ficha de la app. */
+private fun openSettings(context: Context, intent: Intent) {
+    try {
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        openExternalFallback(context)
+    }
+}
+
+private fun openExternalFallback(context: Context) {
+    try {
+        context.startActivity(NotificationSystem.appDetailsSettingsIntent(context))
+    } catch (_: ActivityNotFoundException) {
     }
 }
 

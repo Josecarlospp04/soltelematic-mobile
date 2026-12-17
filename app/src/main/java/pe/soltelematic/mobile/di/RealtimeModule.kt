@@ -4,6 +4,7 @@ import org.koin.dsl.module
 import pe.soltelematic.mobile.core.network.RealtimePoller
 import pe.soltelematic.mobile.core.network.SocketRealtimeClient
 import pe.soltelematic.mobile.core.network.UnseenEventsPoller
+import pe.soltelematic.mobile.core.push.PushTokenRegistrar
 import pe.soltelematic.mobile.core.session.SessionCleaner
 
 // RealtimePoller es el mecanismo principal de Bloque C (polling a devices/latest). Socket
@@ -20,7 +21,8 @@ val realtimeModule = module {
             authRepository = get(),
             pollers = listOf(get<RealtimePoller>(), get<UnseenEventsPoller>()),
             assetRepository = get(),
-            eventsRepository = get()
+            eventsRepository = get(),
+            push = get<PushTokenRegistrar>()
         )
     }
 }

@@ -17,4 +17,12 @@ interface PushApi {
         @Field("token") token: String,
         @Field("project_id") projectId: String
     )
+
+    /**
+     * Parche 13: borra el token solo entre los del usuario actual; responde {"status":1} aunque no
+     * exista. Necesita el Bearer, así que al cerrar sesión va ANTES de revocar (ver SessionCleaner).
+     */
+    @FormUrlEncoded
+    @POST("user/fcm_token/delete")
+    suspend fun deleteFcmToken(@Field("token") token: String)
 }

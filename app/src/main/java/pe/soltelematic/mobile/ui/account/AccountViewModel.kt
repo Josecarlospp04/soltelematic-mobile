@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import pe.soltelematic.mobile.core.push.PushSettingsController
+import pe.soltelematic.mobile.core.push.PushStatus
+import pe.soltelematic.mobile.core.push.SystemNotificationState
 import pe.soltelematic.mobile.core.result.ApiResult
 import pe.soltelematic.mobile.core.session.SessionCleaner
 import pe.soltelematic.mobile.core.storage.UserPreferencesDataStore
@@ -22,7 +25,8 @@ class AccountViewModel(
     private val authRepository: AuthRepository,
     private val assetRepository: AssetRepository,
     private val userPreferences: UserPreferencesDataStore,
-    private val sessionCleaner: SessionCleaner
+    private val sessionCleaner: SessionCleaner,
+    private val pushSettings: PushSettingsController
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AccountUiState())
@@ -30,6 +34,10 @@ class AccountViewModel(
 
     private val _loggedOut = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val loggedOut: SharedFlow<Unit> = _loggedOut.asSharedFlow()
+
+    // Lo que la pantalla debe hacer tras activar el interruptor (pedir permiso, abrir ajustes).
+    private val _pushFollowUp = MutableSharedFlow<PushSettingsController.FollowUp>(extraBufferCapacity = 1)
+    val pushFollowUp: SharedFlow<PushSettingsController.FollowUp> = _pushFollowUp.asSharedFlow()
 
     init {
         viewModelScope.launch {
@@ -71,6 +79,37 @@ class AccountViewModel(
     fun onVolumeUnitSelected(unit: VolumeUnit) {
         viewModelScope.launch {
             userPreferences.setVolumeUnit(unit)
+        }
+    }
+
+    /** Al mostrarse la pantalla y cada vez que se vuelve a ella (p. ej. desde los ajustes del teléfono). */
+    fun onNotificationsCheck(system: SystemNotificationState, shouldShowRationale: Boolean) {
+        viewModelScope.launch {
+            val status = pushSettings.status(system, shouldShowRationale)
+            _uiState.update { it.copy(pushStatus = status) }
+            pushSettings.onStatusChecked(status)
+        }
+    }
+
+    fun onNotificationsToggled(enabled: Boolean, system: SystemNotificationState, shouldShowRationale: Boolean) {
+        viewModelScope.launch {
+            if (enabled) {
+                val followUp = pushSettings.enable(system, shouldShowRationale)
+                _uiState.update { it.copy(pushStatus = pushSettings.status(system, shouldShowRationale)) }
+                if (followUp != PushSettingsController.FollowUp.NONE) _pushFollowUp.emit(followUp)
+            } else {
+                // El interruptor se apaga en seguida; el borrado en el servidor y en el teléfono sigue
+                // detrás (con su propio límite de tiempo, ver PushTokenRegistrar).
+                _uiState.update { it.copy(pushStatus = PushStatus.OFF_BY_USER) }
+                pushSettings.disable()
+            }
+        }
+    }
+
+    fun onNotificationPermissionResult(granted: Boolean, system: SystemNotificationState, shouldShowRationale: Boolean) {
+        viewModelScope.launch {
+            pushSettings.onPermissionResult(granted)
+            _uiState.update { it.copy(pushStatus = pushSettings.status(system, shouldShowRationale)) }
         }
     }
 

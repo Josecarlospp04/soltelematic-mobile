@@ -27,6 +27,11 @@ private class FakeEvents(private val log: MutableList<String>) : EventsRepositor
     override suspend fun clear() { log += "borrar alertas" }
 }
 
+private class FakePush(private val log: MutableList<String>) : PushSessionCleanup {
+    override suspend fun removeFromServer() { log += "borrar token en el servidor" }
+    override suspend fun removeFromDevice() { log += "borrar token en el teléfono" }
+}
+
 private class FakePoller(private val name: String, private val log: MutableList<String>) : SessionPoller {
     override suspend fun stop() { log += "detener $name" }
 }
@@ -41,7 +46,8 @@ class SessionCleanerTest {
         authRepository = FakeAuth(log),
         pollers = listOf(FakePoller("posiciones", log), FakePoller("no vistas", log)),
         assetRepository = FakeAssets(log),
-        eventsRepository = FakeEvents(log)
+        eventsRepository = FakeEvents(log),
+        push = FakePush(log)
     )
 
     @Test
@@ -49,7 +55,11 @@ class SessionCleanerTest {
         val log = mutableListOf<String>()
         runBlocking { cleaner(log).logout() }
         assertEquals(
-            listOf("detener posiciones", "detener no vistas", "revocar sesión", "borrar flota", "borrar alertas"),
+            listOf(
+                "detener posiciones", "detener no vistas",
+                "borrar token en el servidor", "revocar sesión", "borrar token en el teléfono",
+                "borrar flota", "borrar alertas"
+            ),
             log
         )
     }
@@ -59,20 +69,22 @@ class SessionCleanerTest {
         val log = mutableListOf<String>()
         runBlocking { cleaner(log).onSessionExpired() }
         assertEquals(
-            listOf("detener posiciones", "detener no vistas", "borrar flota", "borrar alertas"),
+            listOf("detener posiciones", "detener no vistas", "borrar token en el teléfono", "borrar flota", "borrar alertas"),
             log
         )
     }
 
     @Test
-    fun `logout and expiry do the same cleanup, logout only adds the revoke`() {
+    fun `logout and expiry do the same cleanup, logout only adds the server-side steps`() {
         val logoutLog = mutableListOf<String>()
         val expiryLog = mutableListOf<String>()
         runBlocking {
             cleaner(logoutLog).logout()
             cleaner(expiryLog).onSessionExpired()
         }
-        assertEquals(expiryLog, logoutLog - "revocar sesión")
+        // Lo único que añade cerrar sesión es lo que necesita el Bearer: borrar el token en el
+        // servidor y revocar. Sin Bearer (sesión expirada) no hay cómo.
+        assertEquals(expiryLog, logoutLog - "revocar sesión" - "borrar token en el servidor")
     }
 
     @Test
@@ -84,5 +96,12 @@ class SessionCleanerTest {
             val firstClear = log.indexOfFirst { it.startsWith("borrar") }
             assertEquals(true, lastStop < firstClear)
         }
+    }
+
+    @Test
+    fun `logout deletes the push token on the server while the Bearer is still valid`() {
+        val log = mutableListOf<String>()
+        runBlocking { cleaner(log).logout() }
+        assertEquals(true, log.indexOf("borrar token en el servidor") < log.indexOf("revocar sesión"))
     }
 }
