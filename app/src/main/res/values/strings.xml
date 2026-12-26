@@ -328,6 +328,7 @@
     <string name="account_logout">Cerrar sesión</string>
     <string name="account_support_title">Soporte</string>
     <string name="account_support_web_title">Plataforma web</string>
+    <string name="account_privacy_title">Política de privacidad</string>
     <string name="account_units_section_title">Unidades</string>
     <string name="account_volume_unit_label">Unidad de volumen</string>
     <string name="account_volume_unit_liters">Litros</string>

@@ -83,6 +83,9 @@ import pe.soltelematic.mobile.ui.theme.SoltelematicSpacing
 
 private val AvatarSize = 56.dp
 
+/** La misma URL declarada en Play Console: Google Play exige el enlace también dentro de la app. */
+private const val PRIVACY_POLICY_URL = "https://soltelematic.com/privacidad/"
+
 /**
  * Sprint 5, retematizado: perfil + "Acerca de" + salir. La sección NOTIFICACIONES llega con el
  * push de alertas (Etapa 3): interruptor, estado del teléfono y acceso al canal. Tampoco hay BrandConfig real que fetchear en ningún
@@ -449,14 +452,13 @@ private fun VolumeUnitChip(label: String, selected: Boolean, onClick: () -> Unit
  * plataforma web sale de BASE_URL vía serverRootUrl (no hardcodeada).
  *
  * Defensa, no caso esperado: serverRootUrl solo devuelve null si BASE_URL no es una URL http(s)
- * válida (p. ej. SOLTELEMATIC_BASE_URL ausente en local.properties, que deja BASE_URL = ""). Con un
- * build bien configurado no ocurre; si ocurriera, se oculta la sección entera para no dejar un
- * encabezado SOPORTE sin contenido.
+ * válida (p. ej. SOLTELEMATIC_BASE_URL ausente en local.properties, que deja BASE_URL = ""). En
+ * ese caso se oculta solo la fila de la plataforma web; la política de privacidad se ve siempre.
  */
 @Composable
 private fun SupportSection() {
     val context = LocalContext.current
-    val webUrl = remember { serverRootUrl(BuildConfig.BASE_URL) } ?: return
+    val webUrl = remember { serverRootUrl(BuildConfig.BASE_URL) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -465,11 +467,19 @@ private fun SupportSection() {
             color = LocalSoltelematicColors.current.inkFaint,
             modifier = Modifier.padding(bottom = SoltelematicSpacing.sm)
         )
+        if (webUrl != null) {
+            SupportRow(
+                icon = Icons.AutoMirrored.Filled.OpenInNew,
+                title = stringResource(R.string.account_support_web_title),
+                subtitle = webUrl,
+                onClick = { openExternalUrl(context, webUrl) }
+            )
+        }
         SupportRow(
             icon = Icons.AutoMirrored.Filled.OpenInNew,
-            title = stringResource(R.string.account_support_web_title),
-            subtitle = webUrl,
-            onClick = { openExternalUrl(context, webUrl) }
+            title = stringResource(R.string.account_privacy_title),
+            subtitle = PRIVACY_POLICY_URL,
+            onClick = { openExternalUrl(context, PRIVACY_POLICY_URL) }
         )
     }
 }
