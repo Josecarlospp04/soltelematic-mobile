@@ -64,6 +64,14 @@ class SessionCleaner(
         clearAccountData()
     }
 
+    /**
+     * Inicio de sesión: si al salir no hubo red, el teléfono pudo seguir recibiendo avisos de la
+     * cuenta anterior. Antes de registrar el token de la nueva, para no llevarse sus alertas.
+     */
+    fun onSessionStarted() {
+        alerts.clear()
+    }
+
     private suspend fun stopPollers() {
         pollers.forEach { it.stop() }
     }

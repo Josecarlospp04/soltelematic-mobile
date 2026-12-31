@@ -104,6 +104,13 @@ class SessionCleanerTest {
     }
 
     @Test
+    fun `al iniciar sesion solo borra las notificaciones, no la flota ni las alertas guardadas`() {
+        val log = mutableListOf<String>()
+        cleaner(log).onSessionStarted()
+        assertEquals(listOf("borrar notificaciones"), log)
+    }
+
+    @Test
     fun `logout deletes the push token on the server while the Bearer is still valid`() {
         val log = mutableListOf<String>()
         runBlocking { cleaner(log).logout() }

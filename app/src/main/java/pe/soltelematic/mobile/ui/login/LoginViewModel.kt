@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import pe.soltelematic.mobile.core.result.ApiError
 import pe.soltelematic.mobile.core.push.PushTokenRegistrar
 import pe.soltelematic.mobile.core.result.ApiResult
+import pe.soltelematic.mobile.core.session.SessionCleaner
 import pe.soltelematic.mobile.core.storage.UserPreferencesDataStore
 import pe.soltelematic.mobile.domain.repository.AssetRepository
 import pe.soltelematic.mobile.domain.repository.AuthRepository
@@ -22,7 +23,8 @@ class LoginViewModel(
     private val authRepository: AuthRepository,
     private val userPreferences: UserPreferencesDataStore,
     private val assetRepository: AssetRepository,
-    private val pushTokenRegistrar: PushTokenRegistrar
+    private val pushTokenRegistrar: PushTokenRegistrar,
+    private val sessionCleaner: SessionCleaner
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LoginUiState())
@@ -100,6 +102,7 @@ class LoginViewModel(
                     // El login ya dejó tokens válidos guardados; si /user falla igual
                     // dejamos pasar a Mapa, no tiene sentido bloquear por una llamada secundaria.
                     authRepository.getCurrentUser()
+                    sessionCleaner.onSessionStarted()
                     // Token FCM de este teléfono para las alertas push: en segundo plano y sin
                     // bloquear la navegación (si falla, se reintenta al abrir la app).
                     pushTokenRegistrar.registerInBackground()
