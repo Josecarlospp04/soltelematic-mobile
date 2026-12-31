@@ -264,6 +264,8 @@ class GoogleRouteMapEngine(private val imageLoader: ImageLoader) : RouteMapEngin
                 Marker(
                     state = rememberMarkerState(position = marker.position.toLatLng()),
                     icon = markerIcons.getValue(marker.role to isSelected),
+                    // Los tres iconos son círculos: su centro va sobre la coordenada.
+                    anchor = Offset(0.5f, 0.5f),
                     zIndex = if (isSelected) 1f else 0f,
                     // Contrato del engine: nunca popup. onClick consumido (true) evita que el
                     // SDK abra el InfoWindow por defecto.

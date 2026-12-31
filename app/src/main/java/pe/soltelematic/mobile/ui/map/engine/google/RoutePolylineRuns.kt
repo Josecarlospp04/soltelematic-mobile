@@ -1,5 +1,6 @@
 package pe.soltelematic.mobile.ui.map.engine.google
 
+import pe.soltelematic.mobile.ui.map.engine.JOIN_POLYLINE_LEG_INDEX
 import pe.soltelematic.mobile.ui.map.engine.RoutePoint
 import pe.soltelematic.mobile.ui.map.engine.RoutePolyline
 
@@ -42,23 +43,52 @@ internal fun <T> List<RoutePolyline>.toRenderableRuns(
     tolerances: List<Double>,
     simplify: (points: List<RoutePoint>, toleranceMeters: Double) -> List<T>
 ): RenderableRuns<T> {
-    val grouped = flatMap { it.points.groupByColor() }
-    var runs = emptyList<ColorRun<T>>()
-    for (tolerance in tolerances) {
-        runs = grouped.map { ColorRun(it.colorHex, simplify(it.points, tolerance)) }
-        if (runs.sumOf { it.points.size } <= budget) return RenderableRuns(runs, truncated = false)
+    // Las uniones (JOIN) llevan las coordenadas de las paradas: no se les puede quitar ningún vértice.
+    val grouped = flatMap { polyline ->
+        val isJoin = polyline.legIndex == JOIN_POLYLINE_LEG_INDEX
+        polyline.points.groupByColor().map { isJoin to it }
     }
-    val kept = mutableListOf<ColorRun<T>>()
-    var left = budget
-    for (run in runs) {
-        if (left < 2) break
-        if (run.points.size <= left) {
-            kept.add(run)
-            left -= run.points.size
-        } else {
-            kept.add(ColorRun(run.colorHex, run.points.take(left)))
-            left = 0
+    var runs = emptyList<Pair<Boolean, ColorRun<T>>>()
+    for (tolerance in tolerances) {
+        runs = grouped.map { (isJoin, run) ->
+            val points = if (isJoin) {
+                run.points.keepingAll { simplify(it, tolerance) }
+            } else {
+                simplify(run.points, tolerance)
+            }
+            isJoin to ColorRun(run.colorHex, points)
         }
+        if (runs.sumOf { it.second.points.size } <= budget) {
+            return RenderableRuns(runs.map { it.second }, truncated = false)
+        }
+    }
+    // El recorte solo quita viajes; las uniones reservan antes su parte del presupuesto.
+    val kept = mutableListOf<ColorRun<T>>()
+    var left = budget - runs.filter { it.first }.sumOf { it.second.points.size }
+    for ((isJoin, run) in runs) {
+        when {
+            isJoin -> kept.add(run)
+            left < 2 -> left = 0
+            run.points.size <= left -> {
+                kept.add(run)
+                left -= run.points.size
+            }
+            else -> {
+                kept.add(ColorRun(run.colorHex, run.points.take(left)))
+                left = 0
+            }
+        }
+    }
+    // Los marcadores que el recorte dejó fuera conservan el segmento que llega (o sale) de ellas.
+    filter { it.legIndex != JOIN_POLYLINE_LEG_INDEX }.forEach { polyline ->
+        val points = polyline.points
+        listOf(points.take(2), points.takeLast(2))
+            .filter { end -> end.size == 2 && end.any { it.isAnchor } }
+            .forEach { end -> kept.add(ColorRun(end.last().colorHex, simplify(end, tolerances.last()))) }
     }
     return RenderableRuns(kept, truncated = true)
 }
+
+/** Convierte segmento a segmento: con solo dos puntos, simplificar conserva siempre ambos. */
+private fun <T> List<RoutePoint>.keepingAll(simplify: (List<RoutePoint>) -> List<T>): List<T> =
+    zipWithNext().flatMapIndexed { i, (from, to) -> simplify(listOf(from, to)).drop(if (i == 0) 0 else 1) }

@@ -6,6 +6,7 @@ import pe.soltelematic.mobile.domain.model.HistoryLeg
 import pe.soltelematic.mobile.domain.model.HistoryPosition
 import pe.soltelematic.mobile.domain.model.HistoryRoute
 import pe.soltelematic.mobile.domain.model.HistoryStopLeg
+import pe.soltelematic.mobile.ui.map.engine.JOIN_POLYLINE_LEG_INDEX
 import pe.soltelematic.mobile.ui.map.engine.RouteMarkerData
 import pe.soltelematic.mobile.ui.map.engine.RouteMarkerRole
 import pe.soltelematic.mobile.ui.map.engine.RoutePoint
@@ -73,15 +74,69 @@ fun HistoryRoute.toRouteMapData(): RouteMapData {
         }
     } else null
 
-    val polylines = legs.withIndex().mapNotNull { (index, leg) ->
-        if (leg !is HistoryDriveLeg || leg.positions.size < 2) return@mapNotNull null
-        RoutePolyline(legIndex = index, points = leg.positions.map { RoutePoint(it.point, it.colorHex) })
-    }
-
     return RouteMapData(
-        polylines = polylines,
+        polylines = toChainedPolylines(),
         markers = stopMarkers + listOfNotNull(startMarker, endMarker)
     )
+}
+
+/**
+ * Líneas del recorrido sin huecos. Cada viaje es una sola línea (con su legIndex, así se resalta
+ * entero) que nace en el marcador de la parada anterior y termina en el de la siguiente. Las uniones
+ * (JOIN_POLYLINE_LEG_INDEX) solo cubren lo que no es de ningún viaje: paradas seguidas, en orden
+ * cronológico, y saltos de señal entre dos viajes sin parada. La parada es siempre start.point, la
+ * coordenada de su marcador; end.point es deriva. Si el día empieza o termina en viaje, la línea nace
+ * en el start.point y termina en el end.point de ese tramo, donde van los marcadores de inicio y fin.
+ * Sin viajes no hay líneas.
+ */
+private fun HistoryRoute.toChainedPolylines(): List<RoutePolyline> {
+    val result = mutableListOf<RoutePolyline>()
+    fun add(legIndex: Int, points: List<RoutePoint>) {
+        // Puntos repetidos seguidos se funden; el que queda recuerda si era un marcador.
+        val path = points.fold(mutableListOf<RoutePoint>()) { acc, next ->
+            val previous = acc.lastOrNull()
+            if (previous?.point != next.point) acc.add(next)
+            else if (next.isAnchor) acc[acc.lastIndex] = previous.copy(isAnchor = true)
+            acc
+        }
+        if (path.size >= 2) result.add(RoutePolyline(legIndex, path))
+    }
+    fun anchorPoints(points: List<GeoPoint>, colorHex: String?) = points.map { RoutePoint(it, colorHex, isAnchor = true) }
+
+    val trips = legs.withIndex().filter { (_, leg) -> leg is HistoryDriveLeg && leg.positions.isNotEmpty() }
+    // Paradas con coordenada entre dos posiciones de la lista de tramos.
+    fun stopsBetween(from: Int, to: Int) =
+        legs.subList(from, to).filterIsInstance<HistoryStopLeg>().mapNotNull { it.start.point }
+
+    // Marcadores de inicio y fin cuando el día empieza o termina en viaje (null si es en parada).
+    val routeStart = (legs.firstOrNull() as? HistoryDriveLeg)?.start?.point
+    val routeEnd = (legs.lastOrNull() as? HistoryDriveLeg)?.end?.point
+
+    trips.forEachIndexed { n, (index, leg) ->
+        val positions = (leg as HistoryDriveLeg).positions
+        val previousTrip = trips.getOrNull(n - 1)
+        // El inicio y el fin del día se tratan como una parada más en su extremo.
+        val before = listOfNotNull(routeStart.takeIf { n == 0 }) +
+            stopsBetween(previousTrip?.index?.plus(1) ?: 0, index)
+        val after = stopsBetween(index + 1, trips.getOrNull(n + 1)?.index ?: legs.size) +
+            listOfNotNull(routeEnd.takeIf { n == trips.lastIndex })
+
+        val previousPoint = (previousTrip?.value as? HistoryDriveLeg)?.positions?.last()?.point
+        if (before.isEmpty() && previousPoint != null) {
+            val color = positions.first().colorHex
+            add(JOIN_POLYLINE_LEG_INDEX, listOf(previousPoint, positions.first().point).map { RoutePoint(it, color) })
+        } else {
+            add(JOIN_POLYLINE_LEG_INDEX, anchorPoints(before, positions.first().colorHex))
+        }
+        add(
+            index,
+            anchorPoints(before.takeLast(1), positions.first().colorHex) +
+                positions.map { RoutePoint(it.point, it.colorHex) } +
+                anchorPoints(after.take(1), positions.last().colorHex)
+        )
+        if (n == trips.lastIndex) add(JOIN_POLYLINE_LEG_INDEX, anchorPoints(after, positions.last().colorHex))
+    }
+    return result
 }
 
 /**

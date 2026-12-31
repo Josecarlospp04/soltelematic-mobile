@@ -42,6 +42,8 @@ data class HistoryUiState(
     // emita al menos una vez, o si la unidad no aparece ahí -- el engine lo trata igual que "sin
     // icono propio" (caso C).
     val unitIcon: AssetIcon? = null,
+    // Nombre (o placa) de la unidad para la cabecera, de la misma fila de Room que el icono.
+    val unitName: String? = null,
     val playback: HistoryPlaybackState = HistoryPlaybackState()
 )
 

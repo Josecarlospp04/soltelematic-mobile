@@ -1,5 +1,7 @@
 package pe.soltelematic.mobile.ui.history
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,11 +97,26 @@ fun HistoryScreen(
                     title = {
                         Column {
                             Text(stringResource(R.string.history_title), style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                text = uiState.dateRange.toDisplayText(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            // El nombre se corta antes que la fecha.
+                            Row {
+                                uiState.unitName?.takeIf { it.isNotBlank() }?.let { name ->
+                                    Text(
+                                        text = name,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = (if (uiState.unitName.isNullOrBlank()) "" else " · ") +
+                                        uiState.dateRange.toDisplayText(),
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     },
                     navigationIcon = {

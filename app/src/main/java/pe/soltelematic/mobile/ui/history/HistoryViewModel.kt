@@ -101,8 +101,8 @@ class HistoryViewModel(
         // ninguna llamada de red propia de Historial, solo observa lo que ya hay.
         viewModelScope.launch {
             assetRepository.observeAssets().collect { assets ->
-                val icon = assets.firstOrNull { it.id == assetId }?.icon
-                _uiState.update { it.copy(unitIcon = icon) }
+                val asset = assets.firstOrNull { it.id == assetId }
+                _uiState.update { it.copy(unitIcon = asset?.icon, unitName = asset?.name) }
             }
         }
     }

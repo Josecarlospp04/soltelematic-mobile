@@ -15,7 +15,8 @@ import pe.soltelematic.mobile.domain.model.MapType
  */
 
 /** Un punto del polyline de un "drive". colorHex viene del servidor, calculado según velocidad. */
-data class RoutePoint(val point: GeoPoint, val colorHex: String?)
+// isAnchor: el vértice es un marcador (parada, inicio o fin) y el motor no puede dejarlo sin dibujar.
+data class RoutePoint(val point: GeoPoint, val colorHex: String?, val isAnchor: Boolean = false)
 
 /**
  * legIndex es la posición del tramo "drive" en HistoryRoute.legs -- permite al engine resaltar
@@ -23,6 +24,9 @@ data class RoutePoint(val point: GeoPoint, val colorHex: String?)
  * cuando legIndex == selectedLegIndex, sin que el mapper tenga que reconstruir nada.
  */
 data class RoutePolyline(val legIndex: Int, val points: List<RoutePoint>)
+
+/** legIndex de las uniones entre viajes y paradas: nunca coincide con un tramo seleccionable. */
+const val JOIN_POLYLINE_LEG_INDEX = -1
 
 enum class RouteMarkerRole { ROUTE_START, ROUTE_END, STOP }
 
