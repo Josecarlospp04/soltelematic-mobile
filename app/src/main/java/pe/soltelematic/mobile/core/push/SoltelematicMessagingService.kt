@@ -26,11 +26,6 @@ class SoltelematicMessagingService : FirebaseMessagingService(), KoinComponent {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        // TEMPORAL (diagnóstico antes de la Etapa 4): solo NOMBRES de claves. Quitar antes del commit.
-        Log.i(
-            PUSH_LOG_TAG,
-            "TEMP onMessageReceived: notification=${message.notification != null}, claves=${message.data.keys.sorted()}"
-        )
         val sentAt = message.sentTime.takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: Instant.now()
         val alert = parsePushAlert(
             data = message.data,

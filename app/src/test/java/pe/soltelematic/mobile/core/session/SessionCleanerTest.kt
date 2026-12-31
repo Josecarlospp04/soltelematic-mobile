@@ -32,6 +32,10 @@ private class FakePush(private val log: MutableList<String>) : PushSessionCleanu
     override suspend fun removeFromDevice() { log += "borrar token en el teléfono" }
 }
 
+private class FakeAlerts(private val log: MutableList<String>) : AlertsCleanup {
+    override fun clear() { log += "borrar notificaciones" }
+}
+
 private class FakePoller(private val name: String, private val log: MutableList<String>) : SessionPoller {
     override suspend fun stop() { log += "detener $name" }
 }
@@ -47,7 +51,8 @@ class SessionCleanerTest {
         pollers = listOf(FakePoller("posiciones", log), FakePoller("no vistas", log)),
         assetRepository = FakeAssets(log),
         eventsRepository = FakeEvents(log),
-        push = FakePush(log)
+        push = FakePush(log),
+        alerts = FakeAlerts(log)
     )
 
     @Test
@@ -58,7 +63,7 @@ class SessionCleanerTest {
             listOf(
                 "detener posiciones", "detener no vistas",
                 "borrar token en el servidor", "revocar sesión", "borrar token en el teléfono",
-                "borrar flota", "borrar alertas"
+                "borrar flota", "borrar alertas", "borrar notificaciones"
             ),
             log
         )
@@ -69,7 +74,7 @@ class SessionCleanerTest {
         val log = mutableListOf<String>()
         runBlocking { cleaner(log).onSessionExpired() }
         assertEquals(
-            listOf("detener posiciones", "detener no vistas", "borrar token en el teléfono", "borrar flota", "borrar alertas"),
+            listOf("detener posiciones", "detener no vistas", "borrar token en el teléfono", "borrar flota", "borrar alertas", "borrar notificaciones"),
             log
         )
     }

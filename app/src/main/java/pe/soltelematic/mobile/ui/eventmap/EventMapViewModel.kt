@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pe.soltelematic.mobile.core.navigation.EventMapOpenRequest
@@ -39,10 +41,10 @@ class EventMapViewModel(
         // ViewModel respecto del click que llamó a requestOpen() (siempre después, ver
         // EventMapRequestBus) -- al ser StateFlow, el primer collect ya recibe el último valor
         // puesto, sin la carrera que perdía el evento con el SharedFlow anterior.
+        // Solo la primera: si siguiera escuchando, este ViewModel se quedaría con la petición del
+        // siguiente mapa de evento (otra notificación tocada con este todavía abierto).
         viewModelScope.launch {
-            eventMapRequestBus.request.collect { request ->
-                if (request != null) onRequestReceived(request)
-            }
+            onRequestReceived(eventMapRequestBus.request.filterNotNull().first())
         }
     }
 

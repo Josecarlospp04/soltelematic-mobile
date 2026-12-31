@@ -30,10 +30,6 @@ private const val ALERTS_GROUP_KEY = "pe.soltelematic.mobile.ALERTAS"
 private const val SUMMARY_NOTIFICATION_ID = 0
 private const val ALERT_TAG = "alerta"
 
-/** Extras del intent al tocar la notificación (los usa la Etapa 4 para abrir la alerta en el mapa). */
-const val EXTRA_PUSH_EVENT_ID = "pe.soltelematic.mobile.push.EVENT_ID"
-const val EXTRA_PUSH_DEVICE_ID = "pe.soltelematic.mobile.push.DEVICE_ID"
-
 object AlertNotifier {
 
     /** Idempotente: crear un canal que ya existe solo actualiza nombre y descripción. */
@@ -126,12 +122,11 @@ object AlertNotifier {
             PackageManager.PERMISSION_GRANTED
     }
 
-    /** Abre la app (o la trae al frente). Abrir la alerta en el mapa es la Etapa 4. */
+    /** Abre la app (o la trae al frente) en la alerta; el resumen del grupo, sin alerta. */
     private fun openAppIntent(context: Context, alert: PushAlert?, requestCode: Int): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            alert?.eventId?.let { putExtra(EXTRA_PUSH_EVENT_ID, it) }
-            alert?.deviceId?.let { putExtra(EXTRA_PUSH_DEVICE_ID, it) }
+            alert?.let { pushTapExtras(it).forEach { (key, value) -> putExtra(key, value) } }
         }
         return PendingIntent.getActivity(
             context,

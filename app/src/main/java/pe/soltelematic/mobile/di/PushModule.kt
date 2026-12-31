@@ -1,6 +1,7 @@
 package pe.soltelematic.mobile.di
 
 import android.util.Log
+import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CoroutineScope
@@ -10,9 +11,12 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.binds
 import org.koin.dsl.module
+import pe.soltelematic.mobile.core.navigation.PushTapBus
 import pe.soltelematic.mobile.core.push.PUSH_LOG_TAG
 import pe.soltelematic.mobile.core.push.NotificationSystem
 import pe.soltelematic.mobile.core.push.PushAlertBus
+import pe.soltelematic.mobile.core.push.PushAlertsCleanup
+import pe.soltelematic.mobile.core.session.AlertsCleanup
 import pe.soltelematic.mobile.core.push.PushSettingsController
 import pe.soltelematic.mobile.core.push.PushSettingsDataStore
 import pe.soltelematic.mobile.core.push.PushSettingsStore
@@ -25,6 +29,11 @@ import kotlin.coroutines.resume
 
 val pushModule = module {
     single { PushAlertBus() }
+    single { PushTapBus(hasSession = { get<TokenStorage>().hasTokens() }) }
+    single<AlertsCleanup> {
+        val context = androidContext()
+        PushAlertsCleanup({ NotificationManagerCompat.from(context).cancelAll() }, get(), get())
+    }
     single<PushSettingsStore> { PushSettingsDataStore(androidContext()) }
     single { PushSettingsController(get(), get()) }
     // Koin no resuelve una interfaz por la clase que la implementa: sin binds, pedir

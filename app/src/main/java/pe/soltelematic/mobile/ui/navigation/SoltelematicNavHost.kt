@@ -85,9 +85,12 @@ fun SoltelematicNavHost(
 
     // Ya con sesión (fuera de Login y de Recuperar contraseña): el permiso de notificaciones de
     // Android 13+, una sola vez (ver FirstNotificationPermissionPrompt).
-    if (currentRoute != null && currentRoute != Destination.Login.route && currentRoute != Destination.ForgotPassword.route) {
+    val signedIn = currentRoute != null && currentRoute != Destination.Login.route &&
+        currentRoute != Destination.ForgotPassword.route
+    if (signedIn) {
         FirstNotificationPermissionPrompt()
     }
+    PushTapEffect(navController, ready = signedIn)
 
     // Alertas es una de las 4 pestañas, pero también se llega a ella desde la campana dentro de
     // Mapa (ver mockup) -- ambos caminos deben dejar el back stack exactamente igual, o mezclar

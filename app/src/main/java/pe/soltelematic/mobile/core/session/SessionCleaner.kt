@@ -19,6 +19,11 @@ interface PushSessionCleanup {
     suspend fun removeFromDevice()
 }
 
+/** Lo que queda de las alertas fuera de la base de datos: la barra y lo pendiente de abrir. */
+interface AlertsCleanup {
+    fun clear()
+}
+
 /**
  * Único punto de limpieza de los datos de la cuenta. Cerrar sesión y que la sesión expire terminan
  * aquí y hacen lo mismo, para que no vuelvan a divergir (antes, al expirar, solo se iba a Login y
@@ -29,7 +34,7 @@ interface PushSessionCleanup {
  * llamar al servidor (GPSWOX borra la fila cuando Firebase le responde UNREGISTERED). Así el
  * teléfono deja de recibir las alertas de esa cuenta en los dos casos.
  *
- * Solo borra datos de la cuenta (flota y alertas guardadas). Las preferencias del usuario (tipo de
+ * Solo borra datos de la cuenta (flota, alertas guardadas y sus notificaciones). Las preferencias del usuario (tipo de
  * mapa, cola, capa de geocercas, unidad de volumen, último correo...) no se tocan.
  */
 class SessionCleaner(
@@ -37,7 +42,8 @@ class SessionCleaner(
     private val pollers: List<SessionPoller>,
     private val assetRepository: AssetRepository,
     private val eventsRepository: EventsRepository,
-    private val push: PushSessionCleanup
+    private val push: PushSessionCleanup,
+    private val alerts: AlertsCleanup
 ) {
 
     /** Cerrar sesión: revoca en el servidor y borra la sesión local (AuthRepository.logout), y limpia. */
@@ -67,5 +73,7 @@ class SessionCleaner(
     private suspend fun clearAccountData() {
         assetRepository.clear()
         eventsRepository.clear()
+        // Al final: ya sin token en el teléfono, para llevarse también lo que llegara mientras tanto.
+        alerts.clear()
     }
 }

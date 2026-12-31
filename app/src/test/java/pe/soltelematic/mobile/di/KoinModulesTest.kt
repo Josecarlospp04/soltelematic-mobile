@@ -6,6 +6,7 @@ import org.koin.core.annotation.KoinInternalApi
 import org.koin.dsl.koinApplication
 import pe.soltelematic.mobile.core.push.PushSettingsController
 import pe.soltelematic.mobile.core.push.PushTokenRegistration
+import pe.soltelematic.mobile.core.session.AlertsCleanup
 import pe.soltelematic.mobile.core.session.PushSessionCleanup
 
 /**
@@ -50,6 +51,7 @@ class KoinModulesTest {
     fun `el registrador del push se resuelve por sus interfaces`() {
         assertTrue(PushTokenRegistration::class.java in providedTypes)
         assertTrue(PushSessionCleanup::class.java in providedTypes)
+        assertTrue(AlertsCleanup::class.java in providedTypes)
         assertTrue(PushSettingsController::class.java in providedTypes)
     }
 }

@@ -22,7 +22,7 @@ import java.util.Locale
  * la relación cargada): claves additional, alert_id, altitude, channels, content, course, created_at,
  * detail, device_id, geofence_id, latitude, longitude, message, name, other, poi_id, position_id,
  * silent, speed, time, title, type, updated_at y user_id. Por eso eventId suele ser null y el id de
- * la notificación sale del título y la hora (ver notificationId); la Etapa 4 no puede contar con él.
+ * la notificación sale del título y la hora (ver notificationId); al abrirla no se puede contar con él (ver PushTap.kt).
  */
 data class PushAlert(
     /** id del Event; null en mensajes que no son de un evento (p. ej. la prueba del panel). */
@@ -33,7 +33,9 @@ data class PushAlert(
     val body: String,
     val occurredAt: Instant,
     /** De dónde salió occurredAt, solo para el log (nunca el contenido de la alerta). */
-    val timeSource: TimeSource
+    val timeSource: TimeSource,
+    /** El bloque "data" tal cual, para abrir la alerta al tocar la notificación (ver pushTapExtras). */
+    val data: Map<String, String> = emptyMap()
 ) {
     enum class TimeSource { EVENT_TIME, CREATED_AT, SENT_TIME }
 }
@@ -81,7 +83,8 @@ fun parsePushAlert(
         title = title ?: body!!,
         body = if (title == null) "" else body.orEmpty(),
         occurredAt = occurredAt,
-        timeSource = source
+        timeSource = source,
+        data = data
     )
 }
 

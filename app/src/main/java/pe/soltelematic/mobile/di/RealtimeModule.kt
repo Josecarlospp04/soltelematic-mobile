@@ -22,7 +22,8 @@ val realtimeModule = module {
             pollers = listOf(get<RealtimePoller>(), get<UnseenEventsPoller>()),
             assetRepository = get(),
             eventsRepository = get(),
-            push = get<PushTokenRegistrar>()
+            push = get<PushTokenRegistrar>(),
+            alerts = get()
         )
     }
 }
