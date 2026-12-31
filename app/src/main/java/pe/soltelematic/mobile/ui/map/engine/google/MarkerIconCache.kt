@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -45,10 +46,13 @@ private const val SELECTION_RING_COLOR = "#1A73E8"
 // Badge de clúster: círculo negro fijo (no re-tematiza con claro/oscuro, igual que
 // SELECTION_RING_COLOR) + número blanco + "UNID." en mayúsculas debajo. Cardinalidad de buckets
 // chica y fija (~decenas de valores posibles como mucho), así que se cachea aparte, sin LRU.
-private const val CLUSTER_BADGE_SIZE_DP = 44
+private const val CLUSTER_BADGE_SIZE_DP = 60
 private const val CLUSTER_BADGE_COLOR = "#1A1917" // SoltelematicInkLight, fijo a propósito
-private const val CLUSTER_BADGE_COUNT_TEXT_SIZE_SP = 14f
-private const val CLUSTER_BADGE_CAPTION_TEXT_SIZE_SP = 7.5f // Micro caps a escala reducida: no cabe a 10.5sp en 44dp
+private const val CLUSTER_BADGE_COUNT_TEXT_SIZE_SP = 22f
+private const val CLUSTER_BADGE_BORDER_DP = 2f // blanco: separa el círculo oscuro del mapa satelital
+private const val CLUSTER_BADGE_LINE_GAP_DP = 3f
+private const val CLUSTER_BADGE_TEXT_MARGIN_DP = 1f // aire entre el texto y el borde
+private const val CLUSTER_BADGE_CAPTION_TEXT_SIZE_SP = 10f
 private const val CLUSTER_BADGE_CAPTION_LETTER_SPACING_EM = 0.09f // ~ mismo ratio que labelSmall (0.95sp / 10.5sp)
 private const val CLUSTER_BADGE_CAPTION = "UNID."
 
@@ -243,6 +247,13 @@ class MarkerIconCache(
         canvas.drawCircle(center, center, center, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor(CLUSTER_BADGE_COLOR)
         })
+        val borderPx = CLUSTER_BADGE_BORDER_DP * density
+        // El trazo va centrado en el radio: se mete medio ancho para que no lo corte el bitmap.
+        canvas.drawCircle(center, center, center - borderPx / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = borderPx
+        })
 
         val countPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = CLUSTER_BADGE_COUNT_TEXT_SIZE_SP * density
@@ -258,9 +269,25 @@ class MarkerIconCache(
             letterSpacing = CLUSTER_BADGE_CAPTION_LETTER_SPACING_EM
         }
 
-        // Número arriba del centro, "UNID." debajo -- dos líneas cortas dentro del círculo.
-        val countBaselineY = center - (countPaint.descent() + countPaint.ascent()) / 2f - captionPaint.textSize * 0.55f
-        val captionBaselineY = countBaselineY + countPaint.textSize * 0.55f + captionPaint.textSize * 0.9f
+        // Número arriba y "UNID." debajo, centrados como un bloque. getTextBounds da la altura real
+        // de los glifos (sin el aire de ascent/descent).
+        val bounds = Rect()
+        countPaint.getTextBounds(label, 0, label.length, bounds)
+        val countHeight = bounds.height().toFloat()
+        captionPaint.getTextBounds(CLUSTER_BADGE_CAPTION, 0, CLUSTER_BADGE_CAPTION.length, bounds)
+        val captionHeight = bounds.height().toFloat()
+        val (countBaselineY, captionBaselineY) = clusterBadgeBaselines(
+            center, countHeight, captionHeight, gap = CLUSTER_BADGE_LINE_GAP_DP * density
+        )
+
+        // Cada línea se reduce solo si no cabe en el círculo a su altura (p. ej. "999+").
+        val textRadius = center - borderPx - CLUSTER_BADGE_TEXT_MARGIN_DP * density
+        countPaint.textSize = fittedTextSize(
+            countPaint.textSize, countPaint.measureText(label), center - (countBaselineY - countHeight), textRadius
+        )
+        captionPaint.textSize = fittedTextSize(
+            captionPaint.textSize, captionPaint.measureText(CLUSTER_BADGE_CAPTION), captionBaselineY - center, textRadius
+        )
         canvas.drawText(label, center, countBaselineY, countPaint)
         canvas.drawText(CLUSTER_BADGE_CAPTION, center, captionBaselineY, captionPaint)
 
