@@ -44,17 +44,12 @@ private const val SELECTION_RING_STROKE_DP = 3
 private const val SELECTION_RING_COLOR = "#1A73E8"
 
 // Badge de clúster: círculo negro fijo (no re-tematiza con claro/oscuro, igual que
-// SELECTION_RING_COLOR) + número blanco + "UNID." en mayúsculas debajo. Cardinalidad de buckets
+// SELECTION_RING_COLOR) + número blanco. Cardinalidad de buckets
 // chica y fija (~decenas de valores posibles como mucho), así que se cachea aparte, sin LRU.
 private const val CLUSTER_BADGE_SIZE_DP = 60
 private const val CLUSTER_BADGE_COLOR = "#1A1917" // SoltelematicInkLight, fijo a propósito
-private const val CLUSTER_BADGE_COUNT_TEXT_SIZE_SP = 22f
+private const val CLUSTER_BADGE_REF_TEXT_SIZE_PX = 100f // solo para medir, ver fitClusterLabel
 private const val CLUSTER_BADGE_BORDER_DP = 2f // blanco: separa el círculo oscuro del mapa satelital
-private const val CLUSTER_BADGE_LINE_GAP_DP = 3f
-private const val CLUSTER_BADGE_TEXT_MARGIN_DP = 1f // aire entre el texto y el borde
-private const val CLUSTER_BADGE_CAPTION_TEXT_SIZE_SP = 10f
-private const val CLUSTER_BADGE_CAPTION_LETTER_SPACING_EM = 0.09f // ~ mismo ratio que labelSmall (0.95sp / 10.5sp)
-private const val CLUSTER_BADGE_CAPTION = "UNID."
 
 // Techo del LRU de píldoras: cálculo real sobre las dimensiones que este archivo genera, no una
 // estimación. Ancho máximo de contenido = padding(6) + icono(20) + gap(4) + texto(72) + padding(6)
@@ -156,7 +151,7 @@ class MarkerIconCache(
         }
     }
 
-    /** Bucket por cientos (ver comentario de la clase); "UNID." es literal, no se traduce -- mismo criterio que el resto de etiquetas fijas de mapa. */
+    /** Bucket por cientos (ver comentario de la clase). */
     fun clusterBadgeDescriptor(count: Int): BitmapDescriptor {
         val bucketLabel = clusterBucketLabel(count)
         return clusterBadgeCache.getOrPut(bucketLabel) { buildClusterBadgeDescriptor(bucketLabel) }
@@ -255,41 +250,22 @@ class MarkerIconCache(
             strokeWidth = borderPx
         })
 
-        val countPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = CLUSTER_BADGE_COUNT_TEXT_SIZE_SP * density
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = CLUSTER_BADGE_REF_TEXT_SIZE_PX
             color = Color.WHITE
             typeface = Typeface.DEFAULT_BOLD
-            textAlign = Paint.Align.CENTER
         }
-        val captionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = CLUSTER_BADGE_CAPTION_TEXT_SIZE_SP * density
-            color = Color.WHITE
-            typeface = Typeface.DEFAULT_BOLD
-            textAlign = Paint.Align.CENTER
-            letterSpacing = CLUSTER_BADGE_CAPTION_LETTER_SPACING_EM
-        }
-
-        // Número arriba y "UNID." debajo, centrados como un bloque. getTextBounds da la altura real
-        // de los glifos (sin el aire de ascent/descent).
         val bounds = Rect()
-        countPaint.getTextBounds(label, 0, label.length, bounds)
-        val countHeight = bounds.height().toFloat()
-        captionPaint.getTextBounds(CLUSTER_BADGE_CAPTION, 0, CLUSTER_BADGE_CAPTION.length, bounds)
-        val captionHeight = bounds.height().toFloat()
-        val (countBaselineY, captionBaselineY) = clusterBadgeBaselines(
-            center, countHeight, captionHeight, gap = CLUSTER_BADGE_LINE_GAP_DP * density
+        paint.getTextBounds(label, 0, label.length, bounds)
+        val fit = fitClusterLabel(
+            label, CLUSTER_BADGE_REF_TEXT_SIZE_PX, bounds.width().toFloat(), bounds.height().toFloat(),
+            diameter = sizePx.toFloat(), border = borderPx
         )
-
-        // Cada línea se reduce solo si no cabe en el círculo a su altura (p. ej. "999+").
-        val textRadius = center - borderPx - CLUSTER_BADGE_TEXT_MARGIN_DP * density
-        countPaint.textSize = fittedTextSize(
-            countPaint.textSize, countPaint.measureText(label), center - (countBaselineY - countHeight), textRadius
-        )
-        captionPaint.textSize = fittedTextSize(
-            captionPaint.textSize, captionPaint.measureText(CLUSTER_BADGE_CAPTION), captionBaselineY - center, textRadius
-        )
-        canvas.drawText(label, center, countBaselineY, countPaint)
-        canvas.drawText(CLUSTER_BADGE_CAPTION, center, captionBaselineY, captionPaint)
+        paint.textSize = fit.textSize
+        paint.textScaleX = fit.scaleX
+        // Centrado por la tinta, no por ascent/descent ni por el ancho de avance.
+        paint.getTextBounds(label, 0, label.length, bounds)
+        canvas.drawText(label, center - bounds.exactCenterX(), center - bounds.exactCenterY(), paint)
 
         return BitmapDescriptorFactory.fromBitmap(bitmap)
     }
