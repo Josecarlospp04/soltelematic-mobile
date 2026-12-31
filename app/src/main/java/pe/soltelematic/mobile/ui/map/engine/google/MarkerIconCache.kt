@@ -11,9 +11,11 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Build
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import coil.ImageLoader
 import coil.request.ImageRequest
@@ -21,6 +23,7 @@ import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import kotlin.math.roundToInt
 import pe.soltelematic.mobile.BuildConfig
+import pe.soltelematic.mobile.R
 import pe.soltelematic.mobile.ui.map.engine.MapMarkerData
 
 private const val TAG = "MarkerIconCache"
@@ -43,13 +46,19 @@ private const val SELECTION_RING_SIZE_DP = 44
 private const val SELECTION_RING_STROKE_DP = 3
 private const val SELECTION_RING_COLOR = "#1A73E8"
 
-// Badge de clúster: círculo negro fijo (no re-tematiza con claro/oscuro, igual que
-// SELECTION_RING_COLOR) + número blanco. Cardinalidad de buckets
-// chica y fija (~decenas de valores posibles como mucho), así que se cachea aparte, sin LRU.
-private const val CLUSTER_BADGE_SIZE_DP = 60
-private const val CLUSTER_BADGE_COLOR = "#1A1917" // SoltelematicInkLight, fijo a propósito
-private const val CLUSTER_BADGE_REF_TEXT_SIZE_PX = 100f // solo para medir, ver fitClusterLabel
-private const val CLUSTER_BADGE_BORDER_DP = 2f // blanco: separa el círculo oscuro del mapa satelital
+// Badge de clúster: naranja de marca (R.color.brand_accent) con borde y cifra en tinta, fijo en
+// claro y oscuro. La cifra va oscura porque el blanco sobre este naranja no llega al contraste
+// mínimo. Cardinalidad de buckets chica y fija, así que se cachea aparte, sin LRU.
+private const val CLUSTER_BADGE_HEIGHT_DP = 46
+private const val CLUSTER_BADGE_INK_COLOR = "#1A1917" // SoltelematicInkLight, fijo a propósito
+private const val CLUSTER_BADGE_BORDER_DP = 1f
+private const val CLUSTER_BADGE_SIDE_PADDING_DP = 11f // solo en la píldora de 100+
+private const val CLUSTER_BADGE_SHADOW_MARGIN_DP = 4f
+private const val CLUSTER_BADGE_SHADOW_BLUR_DP = 3f
+private const val CLUSTER_BADGE_SHADOW_OFFSET_DP = 1.5f
+private const val CLUSTER_BADGE_SHADOW_COLOR = 0x5A000000
+private const val CLUSTER_BADGE_TEXT_WEIGHT = 600
+private const val CLUSTER_BADGE_REF_TEXT_SIZE_PX = 100f // solo para medir los dígitos
 
 // Techo del LRU de píldoras: cálculo real sobre las dimensiones que este archivo genera, no una
 // estimación. Ancho máximo de contenido = padding(6) + icono(20) + gap(4) + texto(72) + padding(6)
@@ -235,37 +244,49 @@ class MarkerIconCache(
     }
 
     private fun buildClusterBadgeDescriptor(label: String): BitmapDescriptor {
-        val sizePx = (CLUSTER_BADGE_SIZE_DP * density).roundToInt()
-        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val center = sizePx / 2f
-        canvas.drawCircle(center, center, center, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor(CLUSTER_BADGE_COLOR)
-        })
+        val height = CLUSTER_BADGE_HEIGHT_DP * density
+        val margin = CLUSTER_BADGE_SHADOW_MARGIN_DP * density
         val borderPx = CLUSTER_BADGE_BORDER_DP * density
-        // El trazo va centrado en el radio: se mete medio ancho para que no lo corte el bitmap.
-        canvas.drawCircle(center, center, center - borderPx / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+        val ink = Color.parseColor(CLUSTER_BADGE_INK_COLOR)
+
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink
+            typeface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                Typeface.create(Typeface.DEFAULT, CLUSTER_BADGE_TEXT_WEIGHT, false)
+            } else {
+                Typeface.DEFAULT_BOLD
+            }
+            textSize = CLUSTER_BADGE_REF_TEXT_SIZE_PX
+        }
+        val bounds = Rect()
+        textPaint.getTextBounds("0", 0, 1, bounds)
+        textPaint.textSize = clusterTextSize(height, CLUSTER_BADGE_REF_TEXT_SIZE_PX, bounds.height().toFloat())
+        textPaint.getTextBounds(label, 0, label.length, bounds)
+        val width = clusterBadgeWidth(label, bounds.width().toFloat(), height, CLUSTER_BADGE_SIDE_PADDING_DP * density)
+
+        val bitmap = Bitmap.createBitmap(
+            (width + 2 * margin).roundToInt(), (height + 2 * margin).roundToInt(), Bitmap.Config.ARGB_8888
+        )
+        val canvas = Canvas(bitmap)
+        val body = RectF(margin, margin, margin + width, margin + height)
+        canvas.drawRoundRect(body, height / 2f, height / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ContextCompat.getColor(context, R.color.brand_accent)
+            setShadowLayer(
+                CLUSTER_BADGE_SHADOW_BLUR_DP * density, 0f,
+                CLUSTER_BADGE_SHADOW_OFFSET_DP * density, CLUSTER_BADGE_SHADOW_COLOR
+            )
+        })
+        // El trazo va centrado en su línea: se mete medio ancho para que quede dentro del cuerpo.
+        body.inset(borderPx / 2f, borderPx / 2f)
+        canvas.drawRoundRect(body, body.height() / 2f, body.height() / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink
             style = Paint.Style.STROKE
             strokeWidth = borderPx
         })
-
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = CLUSTER_BADGE_REF_TEXT_SIZE_PX
-            color = Color.WHITE
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        val bounds = Rect()
-        paint.getTextBounds(label, 0, label.length, bounds)
-        val fit = fitClusterLabel(
-            label, CLUSTER_BADGE_REF_TEXT_SIZE_PX, bounds.width().toFloat(), bounds.height().toFloat(),
-            diameter = sizePx.toFloat(), border = borderPx
-        )
-        paint.textSize = fit.textSize
-        paint.textScaleX = fit.scaleX
         // Centrado por la tinta, no por ascent/descent ni por el ancho de avance.
-        paint.getTextBounds(label, 0, label.length, bounds)
-        canvas.drawText(label, center - bounds.exactCenterX(), center - bounds.exactCenterY(), paint)
+        canvas.drawText(
+            label, bitmap.width / 2f - bounds.exactCenterX(), bitmap.height / 2f - bounds.exactCenterY(), textPaint
+        )
 
         return BitmapDescriptorFactory.fromBitmap(bitmap)
     }

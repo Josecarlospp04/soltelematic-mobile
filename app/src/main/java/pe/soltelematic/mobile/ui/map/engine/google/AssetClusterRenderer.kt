@@ -56,7 +56,7 @@ class AssetClusterRenderer(
             .anchor(icon.anchorX, icon.anchorY)
     }
 
-    // Badge propio (círculo negro + número) en vez del IconGenerator por defecto de la
+    // Badge propio (ver buildClusterBadgeDescriptor) en vez del IconGenerator por defecto de la
     // librería -- mismo patrón que onBeforeClusterItemRendered/onClusterItemUpdated de arriba.
     override fun onBeforeClusterRendered(cluster: Cluster<AssetClusterItem>, markerOptions: MarkerOptions) {
         super.onBeforeClusterRendered(cluster, markerOptions)
